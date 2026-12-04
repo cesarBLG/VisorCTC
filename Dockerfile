@@ -1,11 +1,18 @@
-FROM docker.io/node:alpine
-RUN apk add --no-cache git
-WORKDIR /app
-COPY . .
-RUN npm install
+# --- Build the client ---
+FROM docker.io/node:alpine AS client-build
 WORKDIR /app/client
-RUN npm install
+COPY client/package.json client/package-lock.json ./
+RUN npm ci
+COPY client/ ./
 RUN npm run build
-WORKDIR /app
 
+# --- Runtime ---
+FROM docker.io/node:alpine
+WORKDIR /app
+ENV NODE_ENV=production
+COPY package.json package-lock.json ./
+RUN npm ci --omit=dev
+COPY server.js numerador.js convertSvg.js ./
+COPY --from=client-build /app/client/dist ./client/dist
+USER node
 CMD ["node", "server.js"]
