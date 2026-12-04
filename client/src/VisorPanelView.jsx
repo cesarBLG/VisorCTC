@@ -91,14 +91,27 @@ const zoomBtnStyle = {
   lineHeight: 1.3,
 };
 
+// Date/time indicator. Kept in its own component so the 500 ms tick only
+// re-renders this text, not the whole panel (log, menus, buttons...).
+function Clock() {
+  const [now, setNow] = useState(() => new Date());
+  useEffect(() => {
+    const t = setInterval(() => setNow(new Date()), 500);
+    return () => clearInterval(t);
+  }, []);
+  return (
+    <div style={{ fontSize: 11, fontFamily: "monospace", whiteSpace: "nowrap" }}>
+      {now.toLocaleTimeString("es-ES", { hour12: false })} {now.toLocaleDateString("es-ES")}
+    </div>
+  );
+}
+
 export default function VisorPanelView(
   {
     // refs al DOM gestionado por App
     layoutRef,
     panelRef,
     zoomRef,
-    // indicadores de estado (parpadeo)
-    isBlinking,
     // comportamiento del panel
     onPanelContextMenu,
     applyLayoutSize,
@@ -135,14 +148,19 @@ export default function VisorPanelView(
   const MAX_ZOOM = 4;
   const ZOOM_STEP = 0.2;
 
+  // Mirrors zoomRef for the percentage label.
+  const [zoomPct, setZoomPct] = useState(() => Math.round(zoomRef.current * 100));
+
   const changeZoom = (delta) => {
     const next = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, +(zoomRef.current + delta).toFixed(2)));
     zoomRef.current = next;
+    setZoomPct(Math.round(next * 100));
     applyLayoutSize();
   };
 
   const resetZoom = () => {
     zoomRef.current = 1;
+    setZoomPct(100);
     applyLayoutSize();
   };
 
@@ -190,15 +208,6 @@ export default function VisorPanelView(
     return () => el.removeEventListener("wheel", handler);
   }, []);
 
-  // Fecha y hora actuales para los indicadores de estado.
-  const [now, setNow] = useState(new Date());
-  useEffect(() => {
-    const t = setInterval(() => setNow(new Date()), 500);
-    return () => clearInterval(t);
-  }, []);
-  const formattedDate = now.toLocaleDateString("es-ES");
-  const formattedTime = now.toLocaleTimeString("es-ES", { hour12: false });
-
   return (
     <div
       style={{
@@ -238,9 +247,7 @@ export default function VisorPanelView(
             color: "#fff",
           }}
         >
-          <div style={{ fontSize: 11, fontFamily: "monospace", whiteSpace: "nowrap" }}>
-            {formattedTime} {formattedDate}
-          </div>
+          <Clock />
           <div style={{ display: "flex" }}>
             {STATUS_COLORS.map((color) => (
               <span key={`fixed-${color}`} style={statusSquare(color)} />
@@ -250,7 +257,8 @@ export default function VisorPanelView(
             {STATUS_COLORS.map((color) => (
               <span
                 key={`blink-${color}`}
-                style={{ ...statusSquare(color), opacity: isBlinking ? 1 : 0 }}
+                className="blink"
+                style={statusSquare(color)}
               />
             ))}
           </div>
@@ -272,7 +280,7 @@ export default function VisorPanelView(
           }}
         >
           <button onClick={() => changeZoom(-ZOOM_STEP)} title="Alejar" style={zoomBtnStyle}>−</button>
-          <span style={{ color: "#fff", fontSize: 12, minWidth: 46, textAlign: "center" }}>{Math.round(zoomRef.current * 100)}%</span>
+          <span style={{ color: "#fff", fontSize: 12, minWidth: 46, textAlign: "center" }}>{zoomPct}%</span>
           <button onClick={() => changeZoom(ZOOM_STEP)} title="Acercar" style={zoomBtnStyle}>+</button>
           <button
             onClick={resetZoom}
@@ -559,8 +567,8 @@ export default function VisorPanelView(
             maxHeight: "10vh"
           }}
         >
-          {log.map((item, index) => (
-            <div key={index}>{item}</div>
+          {log.map((item) => (
+            <div key={item.id}>{item.text}</div>
           ))}
         </div>
       </div>

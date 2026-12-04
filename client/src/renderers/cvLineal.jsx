@@ -1,3 +1,4 @@
+import { q, qs, qa } from './q';
 export const renderCvLineal = (el, state, numerador, isBlinking) => {
   const est = state[`${el.Estación}:${el.Id},4`] ?? {};
   let color = '#f00';
@@ -9,31 +10,43 @@ export const renderCvLineal = (el, state, numerador, isBlinking) => {
   }
 
   const comp = el.Componente;
-  comp.querySelector('[inkscape\\:label="track"]').style.fill = isBlinking || (est.CV_DAT ?? 0) == 1 ? color : 'transparent';
-  comp.querySelector('[inkscape\\:label="track"]').style.stroke = isBlinking || (est.CV_DAT ?? 0) == 1 ? color : 'transparent';
-  comp.querySelector('[inkscape\\:label="track"]').style.strokeWidth = 0.2;
-  comp.querySelector('[inkscape\\:label="bar_up"]').style.visibility = ((est.CV_CEJES_PREN ?? 0) == 1 && isBlinking) ? 'visible' : 'hidden';
-  comp.querySelector('[inkscape\\:label="bar_down"]').style.visibility = ((est.CV_CEJES_PREN ?? 0) == 1 && isBlinking) ? 'visible' : 'hidden';
-  comp.querySelector('[inkscape\\:label="me_up"]').style.visibility = (est.CV_ME ?? 0) == 1 ? 'visible' : 'hidden';
-  comp.querySelector('[inkscape\\:label="me_down"]').style.visibility = (est.CV_ME ?? 0) == 1 ? 'visible' : 'hidden';
-  const nom = comp.querySelector('[inkscape\\:label="nombre"]');
+  q(comp, 'track').style.fill = isBlinking || (est.CV_DAT ?? 0) == 1 ? color : 'transparent';
+  q(comp, 'track').style.stroke = isBlinking || (est.CV_DAT ?? 0) == 1 ? color : 'transparent';
+  q(comp, 'track').style.strokeWidth = 0.2;
+  q(comp, 'bar_up').style.visibility = ((est.CV_CEJES_PREN ?? 0) == 1 && isBlinking) ? 'visible' : 'hidden';
+  q(comp, 'bar_down').style.visibility = ((est.CV_CEJES_PREN ?? 0) == 1 && isBlinking) ? 'visible' : 'hidden';
+  q(comp, 'me_up').style.visibility = (est.CV_ME ?? 0) == 1 ? 'visible' : 'hidden';
+  q(comp, 'me_down').style.visibility = (est.CV_ME ?? 0) == 1 ? 'visible' : 'hidden';
+  const nom = q(comp, 'nombre');
   if (nom) {
-    nom.querySelector('tspan').style.fill = '#ff0';
-    comp.querySelector('[inkscape\\:label="fondo_nombre"]').style.fill = '#000';
+    qs(nom, 'tspan').style.fill = '#ff0';
+    q(comp, 'fondo_nombre').style.fill = '#000';
   }
-  const bvs = comp.querySelectorAll('[inkscape\\:label="bv"]');
+  const bvs = qa(comp, '[inkscape\\:label="bv"]');
   bvs.forEach(bv => {
     bv.style.visibility = (est.CV_BV ?? 0) == 1 ? 'visible' : 'hidden';
   });
-  const av = comp.querySelector('[inkscape\\:label="averia"]')
+  const av = q(comp, 'averia')
   if (av) av.style.visibility = ((est.CV_CEJES_AV ?? 0) == 1 && isBlinking) ? 'visible' : 'hidden';
 
-  const bbox = comp.getBBox();
-  const centerX = bbox.x + bbox.width / 2;
-  const centerY = bbox.y + bbox.height / 2;
-
-  let gNumerador = comp.querySelector('[inkscape\\:label="numerador"]');
+  // Use the layout's own numerador group if it has one; otherwise create it.
+  // The result is kept on the element (not in the lookup cache, which would
+  // remember a miss) so the lookup/creation happens only once.
+  if (!el.gNumerador) {
+    const existing = comp.querySelector('[inkscape\\:label="numerador"]');
+    if (existing) {
+      el.gNumerador = existing;
+      el.numText = existing.querySelector("text");
+      el.numRect = existing.querySelector("rect");
+    }
+  }
+  let gNumerador = el.gNumerador;
   if (!gNumerador) {
+    // getBBox forces a layout: only needed once, when creating the group.
+    const bbox = comp.getBBox();
+    const centerX = bbox.x + bbox.width / 2;
+    const centerY = bbox.y + bbox.height / 2;
+
     gNumerador = document.createElementNS('http://www.w3.org/2000/svg', "g");
     gNumerador.setAttribute("inkscape:label", "numerador");
 
@@ -56,9 +69,12 @@ export const renderCvLineal = (el, state, numerador, isBlinking) => {
 
 
     comp.appendChild(gNumerador);
+    el.gNumerador = gNumerador;
+    el.numText = text;
+    el.numRect = rect;
   }
-  let text = gNumerador.querySelector("text");
-  let rect = gNumerador.querySelector("rect");
+  const text = el.numText;
+  const rect = el.numRect;
   text.setAttribute("fill", color);
   const trenes = numerador[`${el.Estación}:${el.Id}`];
   if (trenes && trenes.length > 0) {

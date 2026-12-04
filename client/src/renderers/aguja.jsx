@@ -1,3 +1,4 @@
+import { q, qs } from './q';
 export const renderAguja = (el, state, isBlinking) => {
   const est = state[`${el.Estación}:${el.Id},8`] ?? {};
   const comp = el.Componente;
@@ -9,7 +10,7 @@ export const renderAguja = (el, state, isBlinking) => {
     case 2: color_ocup = '#00f'; break;
   }
 
-  const t1 = comp.querySelector('[inkscape\\:label="t1"]');
+  const t1 = q(comp, 't1');
   if (t1) {
     switch (est.AG_ENC) {
       case 0:
@@ -25,9 +26,9 @@ export const renderAguja = (el, state, isBlinking) => {
         t1.style.visibility = isBlinking ? 'visible' : 'hidden';
         break;
     }
-    const t2 = comp.querySelector('[inkscape\\:label="t2"]');
-    const t2R = comp.querySelector('[inkscape\\:label="t2R"]');
-    const t2L = comp.querySelector('[inkscape\\:label="t2L"]');
+    const t2 = q(comp, 't2');
+    const t2R = q(comp, 't2R');
+    const t2L = q(comp, 't2L');
     t2.style.fill = color_ocup;
     t2R.style.fill = est.AG_DIR === 2 ? '#fff' : color_ocup;
     t2L.style.fill = est.AG_DIR === 1 ? '#fff' : color_ocup;
@@ -57,8 +58,8 @@ export const renderAguja = (el, state, isBlinking) => {
         blink = true;
         break;
     }
-    const t2 = comp.querySelector('[inkscape\\:label="t2"]');
-    const t2R = comp.querySelector('[inkscape\\:label="t2R"]');
+    const t2 = q(comp, 't2');
+    const t2R = q(comp, 't2R');
     if (est.AG_COMP < 3) blink = true;
     t2.style.visibility = !blink || isBlinking ? 'visible' : 'hidden';
     t2R.style.visibility = (!blink || isBlinking) && (est.AG_COMP === 0 || est.AG_COMP === 1 || est.AG_COMP === 3) ? 'visible' : 'hidden';
@@ -107,50 +108,50 @@ export const renderAguja = (el, state, isBlinking) => {
   }
   function setRegularTrackState(t, color='#ff0', blink=false, desliz=null) {
     if (!t) return;
-    t.querySelector('[inkscape\\:label="track"]').style.fill = color;
-    t.querySelector('[inkscape\\:label="track"]').style.stroke = color;
-    t.querySelector('[inkscape\\:label="track"]').style.strokeWidth = 0.2;
-    t.querySelector('[inkscape\\:label="track"]').style.visibility = !blink || isBlinking ? 'visible' : 'hidden';
-    setDesliz(t.querySelector('[inkscape\\:label="bar_up"]'),desliz);
-    setDesliz(t.querySelector('[inkscape\\:label="bar_down"]'),desliz);
-    t.querySelector('[inkscape\\:label="me_up"]').style.visibility = (est.AG_ME ?? 0) == 1 ? 'visible' : 'hidden';
-    t.querySelector('[inkscape\\:label="me_down"]').style.visibility = (est.AG_ME ?? 0) == 1 ? 'visible' : 'hidden';
-    const bia = t.querySelector('[inkscape\\:label="bv"]');
+    q(t, 'track').style.fill = color;
+    q(t, 'track').style.stroke = color;
+    q(t, 'track').style.strokeWidth = 0.2;
+    q(t, 'track').style.visibility = !blink || isBlinking ? 'visible' : 'hidden';
+    setDesliz(q(t, 'bar_up'),desliz);
+    setDesliz(q(t, 'bar_down'),desliz);
+    q(t, 'me_up').style.visibility = (est.AG_ME ?? 0) == 1 ? 'visible' : 'hidden';
+    q(t, 'me_down').style.visibility = (est.AG_ME ?? 0) == 1 ? 'visible' : 'hidden';
+    const bia = q(t, 'bv');
     if (bia) bia.style.visibility = (est.AG_BIA ?? 0) == 1 ? 'visible' : 'hidden';
   }
-  setRegularTrackState(comp.querySelector('[inkscape\\:label="t1a"]'), color_ocup, false, bar_punta);
-  setRegularTrackState(comp.querySelector('[inkscape\\:label="t3R"]'), (est.AG_GAL === 1 && est.AG_COMP === 3) ? '#f00' : ((est.AG_DIR === 2 || (est.AG_EST === 0 && est.AG_COMP === 4)) ? '#fff' : color_ocup), est.AG_COMP === 0 && est.AG_COMP === 1, bar_normal);
-  setRegularTrackState(comp.querySelector('[inkscape\\:label="t3Ra"]'), (est.AG_DIR === 2 || (est.AG_EST === 0 && est.AG_COMP === 4)) ? '#fff' : color_ocup, false, bar_normal)
-  setRegularTrackState(comp.querySelector('[inkscape\\:label="t3L"]'), (est.AG_GAL === 1 && est.AG_COMP === 4) ? '#f00' : ((est.AG_DIR === 1 || (est.AG_EST === 0 && est.AG_COMP === 3)) ? '#fff' : color_ocup), est.AG_COMP === 0 || est.AG_COMP === 2, bar_inv)
-  setRegularTrackState(comp.querySelector('[inkscape\\:label="t3La"]'), (est.AG_DIR === 1 || (est.AG_EST === 0 && est.AG_COMP === 3)) ? '#fff' : color_ocup, false, bar_inv)
+  setRegularTrackState(q(comp, 't1a'), color_ocup, false, bar_punta);
+  setRegularTrackState(q(comp, 't3R'), (est.AG_GAL === 1 && est.AG_COMP === 3) ? '#f00' : ((est.AG_DIR === 2 || (est.AG_EST === 0 && est.AG_COMP === 4)) ? '#fff' : color_ocup), est.AG_COMP === 0 && est.AG_COMP === 1, bar_normal);
+  setRegularTrackState(q(comp, 't3Ra'), (est.AG_DIR === 2 || (est.AG_EST === 0 && est.AG_COMP === 4)) ? '#fff' : color_ocup, false, bar_normal)
+  setRegularTrackState(q(comp, 't3L'), (est.AG_GAL === 1 && est.AG_COMP === 4) ? '#f00' : ((est.AG_DIR === 1 || (est.AG_EST === 0 && est.AG_COMP === 3)) ? '#fff' : color_ocup), est.AG_COMP === 0 || est.AG_COMP === 2, bar_inv)
+  setRegularTrackState(q(comp, 't3La'), (est.AG_DIR === 1 || (est.AG_EST === 0 && est.AG_COMP === 3)) ? '#fff' : color_ocup, false, bar_inv)
 
-  setDesliz(comp.querySelector('[inkscape\\:label="deslizLneg0"]'), bar_punta);
-  setDesliz(comp.querySelector('[inkscape\\:label="deslizRpos0"]'), (!bar_inv || est.AG_COMP === 4) ? bar_punta : null)
-  setDesliz(comp.querySelector('[inkscape\\:label="deslizLneg1"]'), est.AG_COMP === 4 ? bar_inv : null)
-  setDesliz(comp.querySelector('[inkscape\\:label="deslizLpos"]'), bar_normal);
-  setDesliz(comp.querySelector('[inkscape\\:label="deslizRpos1"]'), est.AG_COMP === 3 ? bar_normal : null)
-  setDesliz(comp.querySelector('[inkscape\\:label="deslizRneg"]'), bar_inv);
-  setDesliz(comp.querySelector('[inkscape\\:label="deslizLneg2"]'), null);
+  setDesliz(q(comp, 'deslizLneg0'), bar_punta);
+  setDesliz(q(comp, 'deslizRpos0'), (!bar_inv || est.AG_COMP === 4) ? bar_punta : null)
+  setDesliz(q(comp, 'deslizLneg1'), est.AG_COMP === 4 ? bar_inv : null)
+  setDesliz(q(comp, 'deslizLpos'), bar_normal);
+  setDesliz(q(comp, 'deslizRpos1'), est.AG_COMP === 3 ? bar_normal : null)
+  setDesliz(q(comp, 'deslizRneg'), bar_inv);
+  setDesliz(q(comp, 'deslizLneg2'), null);
 
-  const nom = comp.querySelector('[inkscape\\:label="nombre"]');
+  const nom = q(comp, 'nombre');
   if (nom) {
-    nom.querySelector('tspan').style.fill = (est.AG_BA ?? 0) ? '#f00' : '#fff';
-    comp.querySelector('[inkscape\\:label="fondo_nombre"]').style.fill = '#000';
+    qs(nom, 'tspan').style.fill = (est.AG_BA ?? 0) ? '#f00' : '#fff';
+    q(comp, 'fondo_nombre').style.fill = '#000';
   }
 
-  const bia = comp.querySelector('[inkscape\\:label="bv"]');
+  const bia = q(comp, 'bv');
   if (bia) {
     bia.style.visibility = (est.AG_BIA ?? 0) == 1 ? 'visible' : 'hidden';
-    let bia2 = bia.querySelector('[inkscape\\:label="bvLpos"]');
+    let bia2 = q(bia, 'bvLpos');
     if (bia2) bia2.style.visibility = (est.AG_BIA ?? 0) == 1 && (est.AG_COMP === 1 || est.AG_COMP === 3) ? 'visible' : 'hidden';
-    bia2 = bia.querySelector('[inkscape\\:label="bvRpos"]');
+    bia2 = q(bia, 'bvRpos');
     if (bia2) bia2.style.visibility = (est.AG_BIA ?? 0) == 1 && (est.AG_COMP === 1 || est.AG_COMP === 3) ? 'visible' : 'hidden';
-    bia2 = bia.querySelector('[inkscape\\:label="bvLneg"]');
+    bia2 = q(bia, 'bvLneg');
     if (bia2) bia2.style.visibility = (est.AG_BIA ?? 0) == 1 && (est.AG_COMP === 2 || est.AG_COMP === 4) ? 'visible' : 'hidden';
-    bia2 = bia.querySelector('[inkscape\\:label="bvRneg"]');
+    bia2 = q(bia, 'bvRneg');
     if (bia2) bia2.style.visibility = (est.AG_BIA ?? 0) == 1 && (est.AG_COMP === 2 || est.AG_COMP === 4) ? 'visible' : 'hidden';
   }
 
-  const me = comp.querySelector('[inkscape\\:label="me"]');
+  const me = q(comp, 'me');
   if (me) me.style.visibility = (est.AG_ME ?? 0) == 1 ? 'visible' : 'hidden';
 };

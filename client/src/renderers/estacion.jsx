@@ -1,3 +1,4 @@
+import { q, qs } from './q';
 export const renderEstacion = (el, state, isBlinking) => {
   const dep = state[`${el.Estación}:${el.Id},17`] ?? {};
   let color = 'transparent';
@@ -20,14 +21,14 @@ export const renderEstacion = (el, state, isBlinking) => {
     }
   }
   const comp = el.Componente;
-  const text = comp.querySelector('[inkscape\\:label="mnemonico"]');
+  const text = q(comp, 'mnemonico');
   if (text) {
-    const tspan = text.querySelector('tspan');
+    const tspan = qs(text, 'tspan');
     if (tspan) {
       tspan.style.fill = (!blink || isBlinking) ? fgColor : color;
     }
   }
-  const remoto = comp.querySelector('[inkscape\\:label="remoto"]')?.querySelector('tspan');
+  const remoto = qs(q(comp, 'remoto'), 'tspan');
   if (remoto) remoto.style.visibility = dep.DEP_MAN_P === 1 ? 'visible' : 'hidden';
-  comp.querySelector('[inkscape\\:label="fondo"]').style.fill = color;
+  q(comp, 'fondo').style.fill = color;
 };

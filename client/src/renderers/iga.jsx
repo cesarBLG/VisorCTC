@@ -1,12 +1,13 @@
+import { q, qs } from './q';
 export const renderIGA = (el, state, isBlinking) => {
   const iga = state[`${el.Estación}:${el.Id},24`] ?? {};
   const comp = el.Componente;
   const setInd = (name, color, state, display=undefined) => 
   {
-    const text = comp.querySelector(`[inkscape\\:label="${name}"]`);
+    const text = q(comp, name);
     if (!text) return;
     text.style.visibility = state === 2 || (state === 1 && isBlinking) ? 'visible' : 'hidden';
-    const tspan = text.querySelector('tspan');
+    const tspan = qs(text, 'tspan');
     if (!tspan) return;
     if (display)
       tspan.textContent = display;

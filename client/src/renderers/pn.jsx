@@ -1,3 +1,4 @@
+import { q, qa } from './q';
 export const renderPN = (el, state, isBlinking) => {
     const pn = state[`${el.Estación}:${el.Id},18`] ?? {};
     let color = '#f00';
@@ -10,15 +11,15 @@ export const renderPN = (el, state, isBlinking) => {
             case 3: color = '#f00'; blink = true; break;
         }
     }
-    const manual = el.Componente.querySelector('[inkscape\\:label="manual"]');
+    const manual = q(el.Componente, 'manual');
     manual.style.visibility = (pn.PN_FUN ?? 0 === 1) ? 'visible' : 'hidden';
-    const obj = el.Componente.querySelector('[inkscape\\:label="objeto"]');
+    const obj = q(el.Componente, 'objeto');
     obj.style.visibility = (isBlinking || !blink) ? 'visible' : 'hidden';
-    const paths = obj.querySelectorAll('path');
+    const paths = qa(obj, 'path');
     paths.forEach(path => {
       path.style.stroke = color;
     });
-    const enc1 = el.Componente.querySelector('[inkscape\\:label="enc1"]');
+    const enc1 = q(el.Componente, 'enc1');
     if (enc1) {
         enc1.style.visibility = (pn.PN_ENC1 ?? 0) > 0 ? 'visible' : 'hidden';
         enc1.style.fill = (pn.PN_ENC1 ?? 0) === 2 ? '#00f' : '#fff';

@@ -13,10 +13,18 @@ import { renderIGA } from './renderers/iga';
 // Debug-only UI (contadores de ejes): shown only while running the dev server.
 const DEBUG_MODE = process.env.NODE_ENV === "development";
 
+// Maximum number of log lines kept in memory / in the DOM.
+const MAX_LOG = 500;
+let logSeq = 0;
+
 function App() {
-  const [elements, setElements] = useState([]);
-  const [state, setState] = useState({});
-  const [numerador, setNumerador] = useState({});
+  // Layout elements, remote state and train numbers only drive direct SVG
+  // updates (never React output), so they live in refs: incoming messages are
+  // applied in place, without copying the whole map or re-rendering App.
+  const elementsRef = useRef({});
+  const stateRef = useRef({});
+  const numeradorRef = useRef({});
+  const blinkRef = useRef(false);
   const [log, setLog] = useState([]);
   const [mePendiente, setMePendiente] = useState("");
   const [contextMenu, setContextMenu] = useState({ visible: false, x: 0, y: 0, element: null });
@@ -33,14 +41,39 @@ function App() {
   const viewRef = useRef(null);
   const zoomRef = useRef(1);
 
-  const [isBlinking, setIsBlinking] = useState(false);
-  useEffect(() => {
-    // Sync blinking for all elements: Toggle visibility every 1 second
-    const blinkInterval = setInterval(() => {
-      setIsBlinking((prev) => !prev); // Toggle visibility on/off
-    }, 500); // Every 1 second for synchronized blinking
+  // --- SVG RENDERING ---
+  // Repaints every layout element from the current refs. Calls are coalesced
+  // so a burst of messages costs at most one repaint per animation frame.
+  const renderFrameRef = useRef(0);
+  const renderAll = () => {
+    renderFrameRef.current = 0;
+    const state = stateRef.current;
+    const numerador = numeradorRef.current;
+    const isBlinking = blinkRef.current;
+    for (const comps of Object.values(elementsRef.current)) {
+      for (const el of comps) renderElement(el, state, numerador, isBlinking);
+    }
+  };
+  const scheduleRender = () => {
+    if (!renderFrameRef.current) renderFrameRef.current = requestAnimationFrame(renderAll);
+  };
 
-    return () => clearInterval(blinkInterval); // Cleanup interval on component unmount
+  useEffect(() => {
+    // Synchronized blinking (500 ms on / 500 ms off). Handled outside React:
+    // SVG elements are repainted directly and the status squares blink via
+    // the "blink-off" CSS class, so App does not re-render on every tick.
+    const blinkInterval = setInterval(() => {
+      blinkRef.current = !blinkRef.current;
+      document.body.classList.toggle("blink-off", !blinkRef.current);
+      scheduleRender();
+    }, 500);
+
+    return () => {
+      clearInterval(blinkInterval);
+      cancelAnimationFrame(renderFrameRef.current);
+      renderFrameRef.current = 0;
+      document.body.classList.remove("blink-off");
+    };
   }, []);
   // Re-applies the layout width based on current window size and in-app zoom.
   const applyLayoutSize = () => {
@@ -53,6 +86,7 @@ function App() {
   useEffect(() => {
 
     let retry = true;
+    let reconnectTimer = null;
 
     function setupWs() {
       const wsProtocol = window.location.protocol === "https:" ? "wss" : "ws";
@@ -61,13 +95,16 @@ function App() {
       ws.onopen = () => {}
       ws.onclose = () => {
         console.error("WebSocket closed");
-        setState({});
+        stateRef.current = {};
+        scheduleRender();
         if (retry) {
-          setTimeout(setupWs, 1000);
+          reconnectTimer = setTimeout(setupWs, 1000);
         }
       }
-      ws.onerror = (err) => {
-        console.error("WebSocket error:", err);
+      ws.onerror = () => {
+        // Log only a string: logging the event object keeps it alive in the
+        // devtools console, which adds up during repeated reconnects.
+        console.error("WebSocket error");
       }
       ws.onmessage = (msg) => {
         const data = JSON.parse(msg.data);
@@ -76,28 +113,17 @@ function App() {
             const now = new Date();
             const time = now.toLocaleTimeString('es-ES')
 
-            setLog((prevLog) => {
-              const newLog = [`[${time}] ${data.payload}`, ...prevLog];
-              return newLog;
-            });
+            const entry = { id: ++logSeq, text: `[${time}] ${data.payload}` };
+            setLog((prevLog) => [entry, ...prevLog].slice(0, MAX_LOG));
           }
           if (data.topic === "remota") {
             const j = JSON.parse(data.payload);
             if (j.Tipo === "CambioEstado" || j.Tipo === "EstadoCompleto") {
-              const newItems = j.Mensaje;
-              setState(prevItems => {
-                // Create a copy of the previous items to avoid mutating state directly
-                const updatedItems = { ...prevItems };
-
-                // Loop through the new items array and update the state
-                newItems.forEach(newItem => {
-                  const key = `${newItem.Id},${newItem.Tipo}`;
-                  // Update or add the new item by key
-                  updatedItems[key] = { ...newItem };
-                });
-
-                return updatedItems;
+              const items = stateRef.current;
+              j.Mensaje.forEach(newItem => {
+                items[`${newItem.Id},${newItem.Tipo}`] = newItem;
               });
+              scheduleRender();
             } else if (j.Tipo === "RespuestaÓrdenes") {
               if (j.Mensaje.Respuesta === 1 && j.Mensaje.Rechazo === 0) {
                 setMePendiente(j.Mensaje.Comando);
@@ -105,13 +131,11 @@ function App() {
             }
           } else if (data.topic === "numerador") {
             const j = JSON.parse(data.payload);
-            setNumerador(prevItems => {
-              const updated = { ...prevItems };
-              j.forEach(cv => {
-                updated[cv.Id] = cv.Trenes;
-              });
-              return updated;
+            const updated = numeradorRef.current;
+            j.forEach(cv => {
+              updated[cv.Id] = cv.Trenes;
             });
+            scheduleRender();
           }
         }
       };
@@ -138,6 +162,7 @@ function App() {
 
     return () => {
       retry = false;
+      clearTimeout(reconnectTimer);
       cancelledFetch = true;
       wsRef.current?.close();
     }
@@ -266,7 +291,7 @@ function App() {
     setNumeraTren("");
   };
 
-  const renderElement = (el) => {
+  const renderElement = (el, state, numerador, isBlinking) => {
     switch (el.Tipo) {
       case "Señal":
         return renderSeñal(el, state, isBlinking);
@@ -288,10 +313,6 @@ function App() {
         return renderIGA(el, state, isBlinking);
     }
   };
-
-  useEffect(() => {
-    Object.values(elements).forEach(comps => comps.forEach(renderElement));
-  }, [elements, isBlinking, state]);
 
   const handleCvAction = (ceje, par) => {
     const msg = {
@@ -337,6 +358,9 @@ function App() {
 
     let cancelled = false;
     const components = {}
+    // Declared here (not inside the fetch callback) so the cleanup can see them.
+    const handlers = new Map();
+    const handlersc = new Map();
     fetch("/api/layout.svg")
       .then(res => res.text())
       .then(svgText => {
@@ -402,10 +426,8 @@ function App() {
             });
           }
         }
-        setElements(components);
-
-        const handlers = new Map();
-        const handlersc = new Map();
+        elementsRef.current = components;
+        scheduleRender();
 
         Object.values(components).forEach(comps => {
           comps.forEach(comp => {
@@ -445,7 +467,6 @@ function App() {
       layoutRef={layoutRef}
       panelRef={panelRef}
       zoomRef={zoomRef}
-      isBlinking={isBlinking}
       onPanelContextMenu={handlePanelRightClick}
       applyLayoutSize={applyLayoutSize}
       numeraTrenCv={numeraTrenCv}

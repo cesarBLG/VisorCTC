@@ -1,3 +1,4 @@
+import { q, qs } from './q';
 export const renderSeñal = (el, state, isBlinking) => {
   const sig = state[`${el.Estación}:${el.Id},1`] ?? {};
   let colors = ['#f00', '#f00', '#f00', '#f00'];
@@ -64,10 +65,10 @@ export const renderSeñal = (el, state, isBlinking) => {
   }
 
   const comp = el.Componente;
-  comp.querySelector('[inkscape\\:label="me"]').style.visibility = (sig.SIG_ME ?? 0) === 1 ? 'visible' : 'hidden';
+  q(comp, 'me').style.visibility = (sig.SIG_ME ?? 0) === 1 ? 'visible' : 'hidden';
   const regs = ['sig1', 'sig2', 'sig3', 'sig4']
   for (const i in regs) {
-    const s = comp.querySelector(`[inkscape\\:label="${regs[i]}"]`)
+    const s = q(comp, regs[i])
     if (!s) {
       if (regs[i] === 'sig1') {
         colors[3] = colors[2];
@@ -84,9 +85,9 @@ export const renderSeñal = (el, state, isBlinking) => {
     s.style.stroke = s.style.fill;
     s.style.strokeWidth = 0.2;
   }
-  comp.querySelector('[inkscape\\:label="nombre"]').querySelector('tspan').style.fill = (sig.SIG_B ?? 0) ? '#fff' : '#ff0';
-  comp.querySelector('[inkscape\\:label="fondo_nombre"]').style.fill = (sig.SIG_B ?? 0) ? '#f00' : '#000';
-  const fai = comp.querySelector('[inkscape\\:label="f"]')?.querySelector('tspan');
+  qs(q(comp, 'nombre'), 'tspan').style.fill = (sig.SIG_B ?? 0) ? '#fff' : '#ff0';
+  q(comp, 'fondo_nombre').style.fill = (sig.SIG_B ?? 0) ? '#f00' : '#000';
+  const fai = qs(q(comp, 'f'), 'tspan');
   if (fai) {
     let show = false;
     let color = '#0f0';
@@ -105,7 +106,7 @@ export const renderSeñal = (el, state, isBlinking) => {
     fai.style.visibility = show ? 'visible' : 'hidden';
     fai.style.fill = color;
   }
-  const sa = comp.querySelector('[inkscape\\:label="s"]')?.querySelector('tspan');
+  const sa = qs(q(comp, 's'), 'tspan');
   if (sa) {
     sa.style.visibility = (sig.SIG_SA ?? 0) === 1 ? 'visible' : 'hidden';
   }

@@ -66,3 +66,8 @@ button:focus-visible {
     background-color: #f9f9f9;
   }
 }
+
+/* Synchronized blinking: App toggles "blink-off" on <body> every 500 ms. */
+.blink-off .blink {
+  opacity: 0;
+}
