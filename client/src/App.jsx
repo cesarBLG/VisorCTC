@@ -8,6 +8,7 @@ import { renderEstacion } from './renderers/estacion';
 import { renderIMV } from './renderers/imv';
 import { renderFMV } from './renderers/fmv';
 import { renderPN } from './renderers/pn';
+import { renderIGA } from './renderers/iga';
 
 // Debug-only UI (contadores de ejes): shown only while running the dev server.
 const DEBUG_MODE = process.env.NODE_ENV === "development";
@@ -283,6 +284,8 @@ function App() {
         return renderAguja(el, state, isBlinking);
       case "PN":
         return renderPN(el, state, isBlinking);
+      case "IGA":
+        return renderIGA(el, state, isBlinking);
     }
   };
 
@@ -356,7 +359,7 @@ function App() {
         // Size to the current window width (x in-app zoom). Fixed pixels let
         // our own zoom enlarge it and produce internal scrollbars.
         applyLayoutSize();
-        const layerNames = ["Destino", "Señal", "Bloqueo", "Estación", "CV", "Aguja", "IMV", "FMV", "PN"]
+        const layerNames = ["Destino", "Señal", "Bloqueo", "Estación", "CV", "Aguja", "IMV", "FMV", "PN", "IGA"]
         for (const i in layerNames) {
           const layerName = layerNames[i];
           const layer = svg.querySelector(
@@ -372,6 +375,7 @@ function App() {
             if (comp.parentElement !== layer || !id) continue;
             const idsep = id.split(':');
             if (layerName === "Estación" && idsep.length == 1) idsep.push("DEP");
+            if (layerName === "IGA" && idsep.length == 1) idsep.push("IGA");
             const desc = comp.querySelector("desc");
             let Mandos = [];
             let MandoPredeterminado = undefined;
@@ -380,8 +384,8 @@ function App() {
               if (spl.length > 1 && spl[0].length > 0) MandoPredeterminado = spl[0];
               if (spl.length > 0) Mandos = spl[spl.length-1].split(',');
             } else {
-              const mandosDefecto = ["CSP","I","B","C", undefined, "MA", undefined, undefined, "CPN"]
-              const mandos = [["CSP","BD","ABD","AS","AAS","DEI"],["I","M","R","ID","DAI","DAB","CSEÑ","SA","ASA","BS","ABS","FAI","AFA"], ["B", "AB", "PB", "APB", "CSB", "NSB"], ["C", "L", "ME","LD","LN","BCA","DCA"], ["LC", "BTV", "DTV"], ["MA", "AN", "AI", "MAE", "ANE", "AIA", "BIA", "DIA", "BA", "ABA"], [], [], ["CPN", "APN"]]
+              const mandosDefecto = ["CSP","I","B","RAL", undefined, "MA", undefined, undefined, "CPN", undefined]
+              const mandos = [["CSP","BD","ABD","AS","AAS","DEI"],["I","M","R","ID","DAI","DAB","CSEÑ","SA","ASA","BS","ABS","FAI","AFA"], ["B", "AB", "PB", "APB", "CSB", "NSB"], ["RAL", "C", "L", "ME","LD","LN","BCA","DCA"], ["LC", "BTV", "DTV"], ["MA", "AN", "AI", "MAE", "ANE", "AIA", "BIA", "DIA", "BA", "ABA"], [], [], ["CPN", "APN"], []]
               Mandos = mandos[i]
               MandoPredeterminado = mandosDefecto[i]
             }

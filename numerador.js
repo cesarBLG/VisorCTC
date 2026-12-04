@@ -83,7 +83,6 @@ class numerador {
                 }
             }
         }
-        // Aliases are additional lookup keys, not additional physical sections.
         for (const [id, sec] of Object.entries(this.secciones)) {
             if (this.ids_normalizados_secciones[id] !== id) continue;
             const id_cv = this.getIdCV(id, sec);
