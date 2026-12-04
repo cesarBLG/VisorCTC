@@ -63,7 +63,7 @@ export const renderSeñal = (el, state, isBlinking) => {
         break;
     }
   }
-
+  if (sig.SIG_TIPO === 1) colors[1] = 'transparent';
   const comp = el.Componente;
   q(comp, 'me').style.visibility = (sig.SIG_ME ?? 0) === 1 ? 'visible' : 'hidden';
   const regs = ['sig1', 'sig2', 'sig3', 'sig4']
