@@ -1,5 +1,6 @@
 import { useEffect, useState, useRef } from "react";
 import ContadoresEjes from "./cejes";
+import IndicadoresZonas from "./zonas";
 
 // Visualización de mandos especiales (se colorean en rojo en el menú contextual).
 const MANDOS_ESPECIALES = {
@@ -140,6 +141,10 @@ export default function VisorPanelView(
     cancelME,
     cmdHistory,
     log,
+    // indicadores de control de zonas
+    zonas,
+    depComunicacion,
+    onZonaAccion,
   }
 ) {
   const panelScrollRef = useRef(null);
@@ -221,6 +226,59 @@ export default function VisorPanelView(
         overflowY: "hidden",
       }}
     >
+      {/* Barra superior: estado + fecha/hora, zonas de control y zoom */}
+      <div
+        style={{
+          flex: "0 0 auto",
+          display: "flex",
+          alignItems: "center",
+          gap: 12,
+          padding: "2px 12px",
+          background: "#000",
+          color: "#fff",
+          userSelect: "none",
+        }}
+      >
+        {/* Cuadraditos de estado + fecha/hora (izquierda) */}
+        <div style={{ flex: "1 1 0", display: "flex", justifyContent: "flex-start" }}>
+          <div>
+            <Clock />
+            <div style={{ display: "flex" }}>
+              {STATUS_COLORS.map((color) => (
+                <span key={`fixed-${color}`} style={statusSquare(color)} />
+              ))}
+            </div>
+            <div style={{ display: "flex" }}>
+              {STATUS_COLORS.map((color) => (
+                <span
+                  key={`blink-${color}`}
+                  className="blink"
+                  style={statusSquare(color)}
+                />
+              ))}
+            </div>
+          </div>
+        </div>
+
+        {/* Indicadores de control de zonas (centro) */}
+        {zonas.length > 0 && (
+          <IndicadoresZonas zonas={zonas} depComunicacion={depComunicacion} onAccion={onZonaAccion} />
+        )}
+
+        {/* Zoom (derecha) */}
+        <div style={{ flex: "1 1 0", display: "flex", justifyContent: "flex-end", alignItems: "center", gap: 6 }}>
+          <button onClick={() => changeZoom(-ZOOM_STEP)} title="Alejar" style={zoomBtnStyle}>−</button>
+          <span style={{ color: "#fff", fontSize: 12, minWidth: 46, textAlign: "center" }}>{zoomPct}%</span>
+          <button onClick={() => changeZoom(ZOOM_STEP)} title="Acercar" style={zoomBtnStyle}>+</button>
+          <button
+            onClick={resetZoom}
+            title="Restablecer"
+            style={{ ...zoomBtnStyle, whiteSpace: "nowrap" }}
+          >
+            Reset
+          </button>
+        </div>
+      </div>
       <div
         id="panel-container"
         ref={panelScrollRef}
@@ -234,62 +292,6 @@ export default function VisorPanelView(
         }}
         onContextMenu={onPanelContextMenu}
       >
-        {/* Cuadraditos de estado + fecha/hora (arriba a la izquierda) */}
-        <div
-          style={{
-            position: "fixed",
-            top: 10,
-            left: 12,
-            zIndex: 400,
-            background: "rgba(0,0,0,0.55)",
-            padding: "5px 8px",
-            borderRadius: 6,
-            color: "#fff",
-          }}
-        >
-          <Clock />
-          <div style={{ display: "flex" }}>
-            {STATUS_COLORS.map((color) => (
-              <span key={`fixed-${color}`} style={statusSquare(color)} />
-            ))}
-          </div>
-          <div style={{ display: "flex" }}>
-            {STATUS_COLORS.map((color) => (
-              <span
-                key={`blink-${color}`}
-                className="blink"
-                style={statusSquare(color)}
-              />
-            ))}
-          </div>
-        </div>
-
-        {/* Zoom (arriba a la derecha) */}
-        <div
-          style={{
-            position: "fixed",
-            top: 10,
-            right: 14,
-            zIndex: 500,
-            display: "flex",
-            alignItems: "center",
-            gap: 6,
-            background: "rgba(0,0,0,0.55)",
-            padding: "4px 8px",
-            borderRadius: 6,
-          }}
-        >
-          <button onClick={() => changeZoom(-ZOOM_STEP)} title="Alejar" style={zoomBtnStyle}>−</button>
-          <span style={{ color: "#fff", fontSize: 12, minWidth: 46, textAlign: "center" }}>{zoomPct}%</span>
-          <button onClick={() => changeZoom(ZOOM_STEP)} title="Acercar" style={zoomBtnStyle}>+</button>
-          <button
-            onClick={resetZoom}
-            title="Restablecer"
-            style={{ ...zoomBtnStyle, whiteSpace: "nowrap" }}
-          >
-            Reset
-          </button>
-        </div>
 
         {/* Aviso de ME pendiente (blanco sobre rojo, centrado) */}
         {mePendiente !== "" && (

@@ -12,7 +12,7 @@ WORKDIR /app
 ENV NODE_ENV=production
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev
-COPY server.js numerador.js convertSvg.js ./
+COPY server.js numerador.js zonas.js convertSvg.js ./
 COPY --from=client-build /app/client/dist ./client/dist
 USER node
 CMD ["node", "server.js"]

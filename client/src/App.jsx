@@ -17,6 +17,20 @@ const DEBUG_MODE = process.env.NODE_ENV === "development";
 const MAX_LOG = 500;
 let logSeq = 0;
 
+// Each banda de regulación is served under its own path (/<banda>/), and its
+// API lives below it (/<banda>/api). At the root the API is just /api.
+// "/gzcs", "/gzcs/" and "/gzcs/index.html" all belong to the banda gzcs.
+const API_BASE = `${window.location.pathname.replace(/\/([^/]*\.[^/]*)?$/, "")}/api`;
+
+// Browser tab: "CTC - <Nombre of the banda>" ("CTC" for the panel at the root).
+// Starts with the banda ID from the URL until the server gives its Nombre.
+const tituloBanda = (nombre) => { document.title = nombre ? `CTC - ${nombre}` : "CTC"; };
+tituloBanda(API_BASE.replace(/\/api$/, "").split("/").filter(Boolean).pop());
+fetch(`${API_BASE}/banda`)
+  .then((res) => res.json())
+  .then((banda) => tituloBanda(banda.Nombre))
+  .catch((err) => console.error("Error fetching banda:", err));
+
 function App() {
   // Layout elements, remote state and train numbers only drive direct SVG
   // updates (never React output), so they live in refs: incoming messages are
@@ -34,6 +48,11 @@ function App() {
   const [numeraTren, setNumeraTren] = useState("");
   const [cvs, setCvs] = useState([]); // CVs -> topic cv/...
   const [cejes, setCejes] = useState([]); // Contadores de ejes -> topic cejes/...
+  // Zonas de control of this banda, as seen by this client (sent by the server).
+  const [zonas, setZonas] = useState([]);
+  // Dependencia -> true while its interlocking data is valid (DEP_DAT = 1).
+  const [depComunicacion, setDepComunicacion] = useState({});
+  const depComunicacionRef = useRef({});
 
   const wsRef = useRef(null);
   const panelRef = useRef(null);
@@ -90,13 +109,17 @@ function App() {
 
     function setupWs() {
       const wsProtocol = window.location.protocol === "https:" ? "wss" : "ws";
-      const ws = new WebSocket(`${wsProtocol}://${window.location.hostname}:${window.location.port}/api`);
+      const ws = new WebSocket(`${wsProtocol}://${window.location.hostname}:${window.location.port}${API_BASE}`);
       wsRef.current = ws;
       ws.onopen = () => {}
       ws.onclose = () => {
         console.error("WebSocket closed");
         stateRef.current = {};
         scheduleRender();
+        // Without the server this client controls nothing.
+        depComunicacionRef.current = {};
+        setDepComunicacion({});
+        setZonas((prev) => prev.map((z) => ({ ...z, Estado: "no_controlada", Propia: false, Tomar: false, Ceder: false })));
         if (retry) {
           reconnectTimer = setTimeout(setupWs, 1000);
         }
@@ -108,6 +131,10 @@ function App() {
       }
       ws.onmessage = (msg) => {
         const data = JSON.parse(msg.data);
+        if (data.type === "zonas") {
+          setZonas(data.zonas);
+          return;
+        }
         if (data.topic) {
           if (data.topic === "log") {
             const now = new Date();
@@ -120,9 +147,19 @@ function App() {
             const j = JSON.parse(data.payload);
             if (j.Tipo === "CambioEstado" || j.Tipo === "EstadoCompleto") {
               const items = stateRef.current;
+              let comunicacionCambiada = false;
               j.Mensaje.forEach(newItem => {
                 items[`${newItem.Id},${newItem.Tipo}`] = newItem;
+                if (newItem.Tipo === 17) {
+                  const dep = String(newItem.Id).split(':')[0];
+                  const ok = newItem.DEP_DAT === 1;
+                  if (depComunicacionRef.current[dep] !== ok) {
+                    depComunicacionRef.current[dep] = ok;
+                    comunicacionCambiada = true;
+                  }
+                }
               });
+              if (comunicacionCambiada) setDepComunicacion({ ...depComunicacionRef.current });
               scheduleRender();
             } else if (j.Tipo === "RespuestaÓrdenes") {
               if (j.Mensaje.Respuesta === 1 && j.Mensaje.Rechazo === 0) {
@@ -144,7 +181,7 @@ function App() {
 
     // Cargar la lista de CVs para los contadores de ejes desde el servidor.
     let cancelledFetch = false;
-    fetch("/api/cv")
+    fetch(`${API_BASE}/cv`)
       .then((res) => res.json())
       .then((data) => {
         if (cancelledFetch) return;
@@ -152,7 +189,7 @@ function App() {
       })
       .catch((err) => console.error("Error fetching CV list:", err));
 
-    fetch("/api/cejes")
+    fetch(`${API_BASE}/cejes`)
       .then((res) => res.json())
       .then((data) => {
         if (cancelledFetch) return;
@@ -314,6 +351,13 @@ function App() {
     }
   };
 
+  // Tomar / ceder una zona de control.
+  const handleZonaAccion = (id, accion) => {
+    if (wsRef.current?.readyState === WebSocket.OPEN) {
+      wsRef.current.send(JSON.stringify({ type: "zona", accion, Id: id }));
+    }
+  };
+
   const handleCvAction = (ceje, par) => {
     const msg = {
       type: "mqtt",
@@ -361,7 +405,7 @@ function App() {
     // Declared here (not inside the fetch callback) so the cleanup can see them.
     const handlers = new Map();
     const handlersc = new Map();
-    fetch("/api/layout.svg")
+    fetch(`${API_BASE}/layout.svg`)
       .then(res => res.text())
       .then(svgText => {
         if (cancelled) return;
@@ -490,6 +534,9 @@ function App() {
       cancelME={cancelME}
       cmdHistory={cmdHistory}
       log={log}
+      zonas={zonas}
+      depComunicacion={depComunicacion}
+      onZonaAccion={handleZonaAccion}
     />
   );
 }

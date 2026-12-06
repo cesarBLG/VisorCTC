@@ -6,12 +6,13 @@ import fs from "fs";
 import mqtt from "mqtt";
 import numerador from "./numerador.js";
 import replaceUseWithGroups from "./convertSvg.js";
+import Zonas from "./zonas.js";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const app = express();
-const port = 8080;
+const port = Number(process.env.PORT) || 8080;
 
 // ---- Configuration ----
 const defaultConfigPath = path.join(__dirname, "config", "ctc.json");
@@ -37,48 +38,133 @@ const mqttClient = mqtt.connect(mqttUrl, {
   }
 });
 
-const filename = config.Layout || "config/layout.svg";
-let svgCode = null;
-function loadSvg()
+// ---- Bandas de regulación ----
+// Each banda is served at /<nombre>/ with its own layout SVG. A top-level
+// "Layout" (or no "Bandas" at all) keeps the single panel served at the root.
+// URL path prefix ("" for the root) -> { nombre, layout, svgCode, dependencias, cvs, cejes }
+// dependencias: IDs of the dependencias (stations) of the banda; null means all.
+const bandas = new Map();
+const RESERVED_NAMES = new Set(["api", "assets"]);
+for (const [nombre, banda] of Object.entries(config.Bandas || {})) {
+  if (!/^[A-Za-z0-9_-]+$/.test(nombre) || RESERVED_NAMES.has(nombre)) {
+    console.error(`❌ Invalid banda name "${nombre}": use letters, digits, "-" or "_" (not "api" or "assets")`);
+    continue;
+  }
+  if (!banda?.Layout) {
+    console.error(`❌ Banda "${nombre}" has no Layout`);
+    continue;
+  }
+  if (banda.Dependencias !== undefined && !Array.isArray(banda.Dependencias)) {
+    console.error(`❌ Banda "${nombre}": Dependencias must be a list of dependencia IDs`);
+    continue;
+  }
+  bandas.set(`/${nombre}`, {
+    nombre,
+    // Pretty name for the browser tab and the banda list.
+    titulo: typeof banda.Nombre === "string" && banda.Nombre ? banda.Nombre : nombre,
+    layout: banda.Layout,
+    svgCode: null,
+    dependencias: banda.Dependencias ? new Set(banda.Dependencias) : null,
+    cvs: [],
+    cejes: [],
+  });
+}
+if (config.Layout || !config.Bandas) {
+  bandas.set("", { nombre: null, titulo: null, layout: config.Layout || "config/layout.svg", svgCode: null, dependencias: null, cvs: [], cejes: [] });
+}
+
+function loadSvg(banda)
 {
   try {
-    const newSvgCode = fs.readFileSync(filename, "utf8");
-    svgCode = replaceUseWithGroups(newSvgCode);
-    console.log("SVG loaded");
+    const newSvgCode = fs.readFileSync(banda.layout, "utf8");
+    banda.svgCode = replaceUseWithGroups(newSvgCode);
+    console.log(`SVG loaded: ${banda.layout}`);
   }
   catch(err) {
-
+    console.error(`❌ Could not load SVG ${banda.layout}:`, err.message);
   }
 }
-loadSvg();
-fs.watch(filename, (eventType, file) => {
-  if (file && eventType === "change") {
-    loadSvg();
+for (const banda of bandas.values()) {
+  loadSvg(banda);
+  try {
+    fs.watch(banda.layout, (eventType, file) => {
+      if (file && eventType === "change") {
+        loadSvg(banda);
+      }
+    });
+  } catch (err) {
+    console.error(`❌ Could not watch SVG ${banda.layout}:`, err.message);
   }
-});
+}
 
 // ---- Express Setup ----
+const clientDist = path.join(__dirname, "client/dist");
 
-// Route to handle request and send the layout SVG
-app.get("/api/layout.svg", (req, res) => {
-  res.type("image/svg+xml").send(svgCode);
-});
+for (const [prefix, banda] of bandas) {
+  const router = express.Router();
+  // Route to handle request and send the layout SVG
+  router.get("/api/layout.svg", (req, res) => {
+    res.type("image/svg+xml").send(banda.svgCode);
+  });
+  router.get("/api/cv", (req, res) => {
+    res.json(banda.cvs);
+  });
+  router.get("/api/cejes", (req, res) => {
+    res.json(banda.cejes);
+  });
+  router.get("/api/banda", (req, res) => {
+    res.json({ Id: banda.nombre, Nombre: banda.titulo });
+  });
+  if (prefix) {
+    // The client finds its API relative to its own path, so it must be
+    // loaded from /<banda>/ (with the trailing slash).
+    router.get("/", (req, res) => {
+      const [pathname, query] = req.originalUrl.split(/\?(.*)/s);
+      if (!pathname.endsWith("/")) {
+        return res.redirect(301, `${pathname}/${query !== undefined ? `?${query}` : ""}`);
+      }
+      res.sendFile(path.join(clientDist, "index.html"));
+    });
+  }
+  app.use(prefix || "/", router);
+}
 
-app.get("/api/cv", (req, res) => {
-  res.json(cvs);
-});
-app.get("/api/cejes", (req, res) => {
-  res.json(cejes);
-});
+// With bandas and no root panel, the root lists the bandas.
+if (!bandas.has("")) {
+  app.get("/", (req, res) => {
+    const escape = (s) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+    const items = [...bandas.values()]
+      .map(({ nombre, titulo }) => `<li><a href="/${nombre}/">${escape(titulo)}</a></li>`)
+      .join("");
+    res.type("html").send(`<!doctype html><html lang="es"><head><meta charset="UTF-8"><title>CTC</title></head>` +
+      `<body><h1>Bandas de regulación</h1><ul>${items}</ul></body></html>`);
+  });
+}
 
-app.use(express.static(path.join(__dirname, "client/dist")));
+app.use(express.static(clientDist));
 
 const server = app.listen(port, () => {
   console.log(`🚉 Server running at http://localhost:${port}`);
+  for (const prefix of bandas.keys()) {
+    console.log(`   ${prefix || "(root)"}/ → http://localhost:${port}${prefix}/`);
+  }
 });
 
 // ---- WebSocket Setup ----
-const wss = new WebSocketServer({ server, path: "/api" });
+// One endpoint per banda (/api at the root, /<banda>/api); all share the same state.
+const wss = new WebSocketServer({ noServer: true });
+server.on("upgrade", (req, socket, head) => {
+  const { pathname } = new URL(req.url, "http://localhost");
+  const prefix = pathname.replace(/\/api$/, "");
+  if (prefix === pathname || !bandas.has(prefix)) {
+    socket.destroy();
+    return;
+  }
+  wss.handleUpgrade(req, socket, head, (ws) => {
+    ws.banda = bandas.get(prefix);
+    wss.emit("connection", ws, req);
+  });
+});
 
 // ---- MQTT Setup ----
 mqttClient.on("connect", () => {
@@ -115,24 +201,48 @@ for (const cfgFile of topologiaConfigs) {
 }
 const numeradorTrenes = config.Numerador ? new numerador(cfgNumerador, broadcastClients) : null;
 
-const cvs = [];
-const cejes = [];
+// CVs and contadores de ejes of each banda: only those of its dependencias.
+const dependenciasConocidas = new Set();
 for (const cfg of cfgNumerador) {
   if (!cfg.Dependencias) continue;
   for (const [depId, dependencia] of Object.entries(cfg.Dependencias)) {
+    dependenciasConocidas.add(depId);
     if (dependencia.Controlada === false || !dependencia.CVs) continue;
-    for (const [cvId, cv] of Object.entries(dependencia.CVs)) {
-      if (cv.ContadoresEjes)
-      {
-        for (const cejesId of Object.keys(cv.ContadoresEjes))
+    for (const banda of bandas.values()) {
+      if (banda.dependencias && !banda.dependencias.has(depId)) continue;
+      for (const [cvId, cv] of Object.entries(dependencia.CVs)) {
+        if (cv.ContadoresEjes)
         {
-          if (!cejes.includes(cejesId)) cejes.push(cejesId)
+          for (const cejesId of Object.keys(cv.ContadoresEjes))
+          {
+            if (!banda.cejes.includes(cejesId)) banda.cejes.push(cejesId)
+          }
         }
+        else banda.cvs.push(`${depId}:${cvId}`);
       }
-      else cvs.push(`${depId}:${cvId}`);
     }
   }
 }
+for (const banda of bandas.values()) {
+  for (const depId of banda.dependencias || []) {
+    if (!dependenciasConocidas.has(depId)) {
+      console.warn(`⚠️ Banda "${banda.nombre}": dependencia "${depId}" not found in any ENCE`);
+    }
+  }
+}
+
+// ---- Zonas de control ----
+const zonas = new Zonas(config.Zonas, { numeracion: !!numeradorTrenes, dependenciasConocidas });
+const sendTo = (client, msg) => {
+  if (client.readyState === 1) client.send(JSON.stringify(msg));
+};
+const broadcastZonas = () => {
+  if (!zonas.activo) return;
+  wss.clients.forEach((client) => sendTo(client, zonas.mensajePara(client)));
+};
+const rechazar = (client, motivo) => {
+  sendTo(client, { topic: "log", payload: motivo });
+};
 
 const onMqttError = () => {
   for (const key of Object.keys(datosRemota)) {
@@ -232,6 +342,13 @@ const handleMessage = (topic, message) => {
         }
       }
       toSend.payload = JSON.stringify(parsed);
+    } else if (parsed.Tipo === "RespuestaÓrdenes" && zonas.activo && parsed.Mensaje?.Comando) {
+      // Answers (e.g. a pending mando especial) go only to the controller of the zona.
+      toSend.topic = "remota";
+      wss.clients.forEach((client) => {
+        if (!zonas.zonaNoControlada(client, parsed.Mensaje.Comando)) sendTo(client, toSend);
+      });
+      return;
     }
     toSend.topic = "remota";
   }
@@ -257,10 +374,27 @@ mqttClient.on("message", (topic, message) => {
 wss.on("connection", (ws) => {
   console.log("🖥️ WebSocket client connected");
   ws.send(JSON.stringify({ type: "init", message: "Connected to server" }));
+  zonas.conectar(ws);
+  broadcastZonas();
+  ws.on("close", () => {
+    zonas.desconectar(ws);
+    broadcastZonas();
+  });
   ws.on("message", (msg) => {
-    const data = JSON.parse(msg);
+    let data;
+    try {
+      data = JSON.parse(msg);
+    } catch (err) {
+      console.warn("⚠️ Invalid WebSocket message:", String(msg));
+      return;
+    }
     console.log("📨 WebSocket received:", data);
     if (data.type === "mando") {
+      const zona = zonas.zonaNoControlada(ws, data.message);
+      if (zona) {
+        rechazar(ws, `Orden rechazada: ${data.message} (zona ${zona.nombre} no controlada)`);
+        return;
+      }
       const topic = `fec/CTC`;
       let payload = {
         "Tipo": "EnvíoÓrdenes",
@@ -270,7 +404,23 @@ wss.on("connection", (ws) => {
       //console.log(`➡️ Sending to MQTT: ${topic} ${payload}`);
       mqttClient.publish(topic, payload);
     } else if (data.type === "numerar") {
+      const zona = zonas.zonaNoControladaElemento(ws, data.payload?.Id);
+      if (zona) {
+        rechazar(ws, `Numeración rechazada: ${data.payload.Id} (zona ${zona.nombre} no controlada)`);
+        return;
+      }
       numeradorTrenes?.asignarTrenManual(data.payload.Id, data.payload.Tren);
+    } else if (data.type === "zona") {
+      const ok = data.accion === "tomar" ? zonas.tomar(ws, data.Id)
+        : data.accion === "ceder" ? zonas.ceder(ws, data.Id)
+        : false;
+      if (ok) {
+        console.log(`Zona ${data.Id}: ${data.accion}`);
+        broadcastZonas();
+      } else {
+        rechazar(ws, `No se puede ${data.accion} la zona ${data.Id}`);
+        ws.send(JSON.stringify(zonas.mensajePara(ws)));
+      }
     } else if (data.type === "mqtt") {
       mqttClient.publish(data.topic, data.payload);
     }
