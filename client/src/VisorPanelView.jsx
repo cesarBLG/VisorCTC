@@ -1,4 +1,4 @@
-import { useEffect, useState, useRef } from "react";
+import { useEffect, useLayoutEffect, useState, useRef } from "react";
 import ContadoresEjes from "./cejes";
 import IndicadoresZonas from "./zonas";
 
@@ -149,8 +149,22 @@ export default function VisorPanelView(
 ) {
   const panelScrollRef = useRef(null);
 
+  // Menú contextual: tras renderizar se mide su tamaño real y se recoloca para
+  // que quede siempre dentro de la ventana (si es más alto, hace scroll).
+  const contextMenuRef = useRef(null);
+  const [menuPos, setMenuPos] = useState(null);
+  useLayoutEffect(() => {
+    const el = contextMenuRef.current;
+    if (!contextMenu.visible || !el) { setMenuPos(null); return; }
+    const MARGIN = 4;
+    const { width, height } = el.getBoundingClientRect();
+    const left = Math.max(MARGIN, Math.min(contextMenu.x, window.innerWidth - width - MARGIN));
+    const top = Math.max(MARGIN, Math.min(contextMenu.y, window.innerHeight - height - MARGIN));
+    setMenuPos({ left, top });
+  }, [contextMenu.visible, contextMenu.x, contextMenu.y, contextMenu.element]);
+
   const MIN_ZOOM = 0.25;
-  const MAX_ZOOM = 4;
+  const MAX_ZOOM = 8;
   const ZOOM_STEP = 0.2;
 
   // Mirrors zoomRef for the percentage label.
@@ -384,10 +398,15 @@ export default function VisorPanelView(
           {contextMenu.visible && contextMenu.element && (
           <div
             id="context-menu"
+            ref={contextMenuRef}
             style={{
               position: "fixed",
-              top: contextMenu.y,
-              left: contextMenu.x,
+              top: menuPos ? menuPos.top : contextMenu.y,
+              left: menuPos ? menuPos.left : contextMenu.x,
+              visibility: menuPos ? "visible" : "hidden",
+              maxHeight: "calc(100vh - 8px)",
+              overflowY: "auto",
+              boxSizing: "border-box",
               background: "#222",
               color: "#fff",
               border: "1px solid #555",
