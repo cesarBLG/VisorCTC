@@ -107,6 +107,60 @@ function Clock() {
   );
 }
 
+// User options shown in the "Opciones" menu.
+const OPCIONES = [
+  ["marcarRutas", "Marcar rutas posibles"],
+  ["confirmarMandos", "Requerir confirmación mandos"],
+];
+
+function MenuOpciones({ opciones, setOpcion }) {
+  const [abierto, setAbierto] = useState(false);
+  const ref = useRef(null);
+  // Close when clicking anywhere outside the menu.
+  useEffect(() => {
+    if (!abierto) return;
+    const handler = (e) => {
+      if (ref.current && !ref.current.contains(e.target)) setAbierto(false);
+    };
+    document.addEventListener("mousedown", handler);
+    return () => document.removeEventListener("mousedown", handler);
+  }, [abierto]);
+  return (
+    <div ref={ref} style={{ position: "relative" }}>
+      <button onClick={() => setAbierto((a) => !a)} title="Opciones" style={zoomBtnStyle}>
+        Opciones
+      </button>
+      {abierto && (
+        <div
+          style={{
+            position: "absolute",
+            right: 0,
+            top: "calc(100% + 4px)",
+            zIndex: 200,
+            background: "#222",
+            border: "1px solid #555",
+            borderRadius: 6,
+            padding: "6px 10px",
+            whiteSpace: "nowrap",
+            fontSize: 13,
+          }}
+        >
+          {OPCIONES.map(([clave, texto]) => (
+            <label key={clave} style={{ display: "flex", alignItems: "center", gap: 6, padding: "3px 0", cursor: "pointer" }}>
+              <input
+                type="checkbox"
+                checked={!!opciones[clave]}
+                onChange={(e) => setOpcion(clave, e.target.checked)}
+              />
+              {texto}
+            </label>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
 export default function VisorPanelView(
   {
     // refs al DOM gestionado por App
@@ -145,6 +199,9 @@ export default function VisorPanelView(
     zonas,
     depComunicacion,
     onZonaAccion,
+    // opciones de usuario
+    opciones,
+    setOpcion,
   }
 ) {
   const panelScrollRef = useRef(null);
@@ -279,8 +336,9 @@ export default function VisorPanelView(
           <IndicadoresZonas zonas={zonas} depComunicacion={depComunicacion} onAccion={onZonaAccion} />
         )}
 
-        {/* Zoom (derecha) */}
+        {/* Opciones y zoom (derecha) */}
         <div style={{ flex: "1 1 0", display: "flex", justifyContent: "flex-end", alignItems: "center", gap: 6 }}>
+          <MenuOpciones opciones={opciones} setOpcion={setOpcion} />
           <button onClick={() => changeZoom(-ZOOM_STEP)} title="Alejar" style={zoomBtnStyle}>−</button>
           <span style={{ color: "#fff", fontSize: 12, minWidth: 46, textAlign: "center" }}>{zoomPct}%</span>
           <button onClick={() => changeZoom(ZOOM_STEP)} title="Acercar" style={zoomBtnStyle}>+</button>

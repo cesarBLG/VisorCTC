@@ -7,6 +7,7 @@ import mqtt from "mqtt";
 import numerador from "./numerador.js";
 import replaceUseWithGroups from "./convertSvg.js";
 import Zonas from "./zonas.js";
+import calcularRutas from "./rutas.js";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -67,10 +68,11 @@ for (const [nombre, banda] of Object.entries(config.Bandas || {})) {
     dependencias: banda.Dependencias ? new Set(banda.Dependencias) : null,
     cvs: [],
     cejes: [],
+    rutas: [],
   });
 }
 if (config.Layout || !config.Bandas) {
-  bandas.set("", { nombre: null, titulo: null, layout: config.Layout || "config/layout.svg", svgCode: null, dependencias: null, cvs: [], cejes: [] });
+  bandas.set("", { nombre: null, titulo: null, layout: config.Layout || "config/layout.svg", svgCode: null, dependencias: null, cvs: [], cejes: [], rutas: [] });
 }
 
 function loadSvg(banda)
@@ -111,6 +113,9 @@ for (const [prefix, banda] of bandas) {
   });
   router.get("/api/cejes", (req, res) => {
     res.json(banda.cejes);
+  });
+  router.get("/api/rutas", (req, res) => {
+    res.json(banda.rutas);
   });
   router.get("/api/banda", (req, res) => {
     res.json({ Id: banda.nombre, Nombre: banda.titulo });
@@ -198,6 +203,13 @@ for (const cfgFile of topologiaConfigs) {
   } catch (err) {
     console.error(`Error loading topology config ${cfgFile}:`, err.message);
   }
+}
+// Routes of each banda (those starting in its dependencias), with their
+// sections, for the client's route preview. Computed before the numerador,
+// which normalizes the configs in place.
+const todasRutas = calcularRutas(cfgNumerador);
+for (const banda of bandas.values()) {
+  banda.rutas = todasRutas.filter((r) => !banda.dependencias || banda.dependencias.has(r.Inicio.split(":")[0]));
 }
 const numeradorTrenes = config.Numerador ? new numerador(cfgNumerador, broadcastClients) : null;
 

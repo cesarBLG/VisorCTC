@@ -8,6 +8,8 @@
 * Panel videográfico basado en un SVG interactivo creado con Inkscape.
 * Extensiones de Inkscape para generación de tramos de vía, agujas y cruzamientos.
 * Posibilidad de introducir órdenes por medio de teclado o ratón.
+* Vista previa de rutas: con un mando de ruta a medio introducir (`I`, `R` o `M` y la señal de inicio), los destinos posibles se enmarcan (verde para itinerario y rebase, azul para maniobra) y, al pasar el ratón sobre uno, se colorean las secciones de su ruta.
+* Opciones de usuario (botón *Opciones*, guardadas en el navegador): *Marcar rutas posibles* activa la vista previa de rutas, y *Requerir confirmación mandos* exige confirmar el mando (Intro, clic derecho o *Ejecutar*); desactivada, el mando se envía al pulsar su última parte (los mandos `I`, `R`, `M` y `ER` tienen dos partes: señal de inicio y destino; el resto, una). Ambas están activadas por defecto.
 * Modificación dinámica del SVG del panel en función del estado de cada componente del enclavamiento.
 
 ## Control de Tráfico Centralizado
@@ -126,7 +128,7 @@ Para dividir el CTC en varias bandas de regulación, cada una con su propio pane
 }
 ```
 
-Cada banda tiene su cliente en `http://<servidor>:8080/<nombre>/`, y su API (SVG, listas de CVs y contadores de ejes, WebSocket) en `/<nombre>/api`. La raíz muestra la lista de bandas.
+Cada banda tiene su cliente en `http://<servidor>:8080/<nombre>/`, y su API (SVG, listas de CVs, contadores de ejes y rutas, WebSocket) en `/<nombre>/api`. La raíz muestra la lista de bandas.
 
 Cada banda muestra solo los CVs y contadores de ejes de sus `Dependencias`: un contador de ejes aparece si lo usa algún CV de esas dependencias. Una banda sin `Dependencias` (o el panel de la raíz) muestra los de todas. Si una dependencia de la lista no aparece en ningún fichero de `ENCEs`, se avisa al arrancar. Todas las bandas comparten la conexión MQTT, el estado de las remotas y el numerador de trenes.
 

@@ -9,6 +9,7 @@ import { renderIMV } from './renderers/imv';
 import { renderFMV } from './renderers/fmv';
 import { renderPN } from './renderers/pn';
 import { renderIGA } from './renderers/iga';
+import { parseRutaPendiente, indexarRutas, elementosDestino, enmarcar, pintarRuta } from './rutaPreview';
 
 // Debug-only UI (contadores de ejes): shown only while running the dev server.
 const DEBUG_MODE = process.env.NODE_ENV === "development";
@@ -30,6 +31,29 @@ fetch(`${API_BASE}/banda`)
   .then((res) => res.json())
   .then((banda) => tituloBanda(banda.Nombre))
   .catch((err) => console.error("Error fetching banda:", err));
+
+// User options, kept per browser in localStorage.
+const OPCIONES_KEY = "visorctc.opciones";
+const OPCIONES_DEFECTO = {
+  marcarRutas: true, // "Marcar rutas posibles"
+  confirmarMandos: true, // "Requerir confirmación mandos"
+};
+const cargarOpciones = () => {
+  try {
+    return { ...OPCIONES_DEFECTO, ...JSON.parse(localStorage.getItem(OPCIONES_KEY) || "{}") };
+  } catch {
+    return { ...OPCIONES_DEFECTO };
+  }
+};
+
+// Mandos given in two parts (start signal + destination); the rest take one.
+const MANDOS_DOS_PARTES = new Set(["I", "R", "M", "ER"]);
+// A command built by clicking is complete when it has all its parts: two-part
+// mandos need the destination after "MANDO DEP SEÑAL".
+const mandoCompleto = (cmd) => {
+  const tokens = cmd.trim().split(/\s+/);
+  return !MANDOS_DOS_PARTES.has(tokens[0]) || tokens.length >= 4;
+};
 
 function App() {
   // Layout elements, remote state and train numbers only drive direct SVG
@@ -53,6 +77,29 @@ function App() {
   // Dependencia -> true while its interlocking data is valid (DEP_DAT = 1).
   const [depComunicacion, setDepComunicacion] = useState({});
   const depComunicacionRef = useRef({});
+  // Routes by "Tipo,DEP:SEÑAL" (from the ENCE configs), for the route preview.
+  const [rutas, setRutas] = useState({});
+  // Bumped when the layout SVG has been loaded and its elements indexed.
+  const [layoutVersion, setLayoutVersion] = useState(0);
+  // Route being previewed (destination hovered): { ruta, color } or null.
+  const rutaResaltadaRef = useRef(null);
+  const [opciones, setOpciones] = useState(cargarOpciones);
+  // Mirrors for the SVG click handlers, registered once with the layout.
+  const opcionesRef = useRef(opciones);
+  opcionesRef.current = opciones;
+  const cmdTextRef = useRef(cmdText);
+  cmdTextRef.current = cmdText;
+  const setOpcion = (clave, valor) => {
+    setOpciones((prev) => {
+      const next = { ...prev, [clave]: valor };
+      try {
+        localStorage.setItem(OPCIONES_KEY, JSON.stringify(next));
+      } catch {
+        // Storage unavailable: the option lasts until the page is reloaded.
+      }
+      return next;
+    });
+  };
 
   const wsRef = useRef(null);
   const panelRef = useRef(null);
@@ -72,6 +119,8 @@ function App() {
     for (const comps of Object.values(elementsRef.current)) {
       for (const el of comps) renderElement(el, state, numerador, isBlinking);
     }
+    const resaltada = rutaResaltadaRef.current;
+    if (resaltada) pintarRuta(elementsRef.current, resaltada.ruta, resaltada.color);
   };
   const scheduleRender = () => {
     if (!renderFrameRef.current) renderFrameRef.current = requestAnimationFrame(renderAll);
@@ -189,6 +238,14 @@ function App() {
       })
       .catch((err) => console.error("Error fetching CV list:", err));
 
+    fetch(`${API_BASE}/rutas`)
+      .then((res) => res.json())
+      .then((data) => {
+        if (cancelledFetch) return;
+        setRutas(indexarRutas(data));
+      })
+      .catch((err) => console.error("Error fetching rutas:", err));
+
     fetch(`${API_BASE}/cejes`)
       .then((res) => res.json())
       .then((data) => {
@@ -211,22 +268,32 @@ function App() {
       setNumeraTrenCv(`${element.Estación}:${element.Id}`);
       return;
     }
-    setCmdText((prev) => {
-      let newCmd = prev
-      if (prev.length === 0) {
-        if (!element.MandoPredeterminado) {
-          return []
-        } else {
-          newCmd = [element.MandoPredeterminado, element.Estación].join(' ');
-        }
+    const prev = String(cmdTextRef.current ?? "");
+    let newCmd = prev;
+    if (prev.length === 0) {
+      if (!element.MandoPredeterminado) {
+        setCmdText([]);
+        return;
       }
-      if (element.Tipo != 'Estación') {
-        const dep0 = newCmd.split(' ')[1];
-        if (dep0 !== element.Estación) newCmd = [newCmd, element.Estación, element.Id].join(' ');
-        else newCmd = [newCmd, element.Id].join(' ');
-      }
-      return newCmd;
-    });
+      newCmd = [element.MandoPredeterminado, element.Estación].join(' ');
+    }
+    if (element.Tipo != 'Estación') {
+      const dep0 = newCmd.split(' ')[1];
+      if (dep0 !== element.Estación) newCmd = [newCmd, element.Estación, element.Id].join(' ');
+      else newCmd = [newCmd, element.Id].join(' ');
+    }
+    completarMando(newCmd);
+  };
+  // Sets the command built by clicking; without "Requerir confirmación
+  // mandos", a command with all its parts is sent straight away.
+  const completarMando = (cmd) => {
+    if (!opcionesRef.current.confirmarMandos && mandoCompleto(cmd)) {
+      cmdTextRef.current = "";
+      enviarMando(cmd);
+    } else {
+      cmdTextRef.current = cmd;
+      setCmdText(cmd);
+    }
   };
   const handleMiddleClick = (e, el) => {
     setCmdText([])
@@ -242,23 +309,26 @@ function App() {
     if (y + menuHeight > window.innerHeight) y = Math.max(0, window.innerHeight - menuHeight - 8);
     setContextMenu({ visible: true, x, y, element: el });
   }
-  const sendCommand = () => {
-    if (!cmdText.trim()) return;
-    console.log("Comando: ", cmdText);
+  // Only uses refs and state setters: safe to call from the SVG handlers.
+  const enviarMando = (texto) => {
+    texto = String(texto ?? "").trim();
+    if (!texto) return;
+    console.log("Comando: ", texto);
     const payload = {
       type: "mando",
-      message: cmdText,
+      message: texto,
     };
 
     if (wsRef.current?.readyState === WebSocket.OPEN) {
       wsRef.current.send(JSON.stringify(payload));
     }
     setCmdHistory((prev) => {
-      const updated = [cmdText, ...prev.filter((c) => c !== cmdText)];
+      const updated = [texto, ...prev.filter((c) => c !== texto)];
       return updated.slice(0, 20);
     });
     setCmdText("");
-  }
+  };
+  const sendCommand = () => enviarMando(cmdText);
 
   // --- RIGHT CLICK HANDLER (send route) ---
   const handlePanelRightClick = (e) => {
@@ -274,11 +344,9 @@ function App() {
 
   // Selección de un mando del menú contextual.
   const handleContextMenuOption = (el, mando) => {
-    setCmdText(() => {
-      let newCmd = [mando, el.Estación];
-      if (el.Tipo !== "Estación") newCmd.push(el.Id);
-      return newCmd.join(' ');
-    });
+    const newCmd = [mando, el.Estación];
+    if (el.Tipo !== "Estación") newCmd.push(el.Id);
+    completarMando(newCmd.join(' '));
     setContextMenu((prev) => ({ ...prev, visible: false }));
   };
 
@@ -471,6 +539,7 @@ function App() {
           }
         }
         elementsRef.current = components;
+        setLayoutVersion((v) => v + 1);
         scheduleRender();
 
         Object.values(components).forEach(comps => {
@@ -505,6 +574,47 @@ function App() {
     };
   }, []);
 
+  // --- ROUTE PREVIEW ---
+  // With a half-typed route mando ("I|R|M DEP SEÑAL"), frame every possible
+  // destination of that route type; hovering one paints its route sections.
+  useEffect(() => {
+    if (!opciones.marcarRutas) return;
+    const pendiente = parseRutaPendiente(cmdText);
+    if (!pendiente) return;
+    const lista = rutas[`${pendiente.tipo},${pendiente.inicio}`];
+    if (!lista?.length) return;
+
+    const limpiar = [];
+    for (const ruta of lista) {
+      for (const el of elementosDestino(elementsRef.current, ruta)) {
+        const g = el.Componente;
+        limpiar.push(enmarcar(el, pendiente.color));
+        const onEnter = () => {
+          rutaResaltadaRef.current = { ruta, color: pendiente.color };
+          scheduleRender();
+        };
+        const onLeave = () => {
+          if (rutaResaltadaRef.current?.ruta !== ruta) return;
+          rutaResaltadaRef.current = null;
+          scheduleRender();
+        };
+        g.addEventListener("mouseenter", onEnter);
+        g.addEventListener("mouseleave", onLeave);
+        limpiar.push(() => {
+          g.removeEventListener("mouseenter", onEnter);
+          g.removeEventListener("mouseleave", onLeave);
+        });
+      }
+    }
+    return () => {
+      limpiar.forEach((f) => f());
+      if (rutaResaltadaRef.current) {
+        rutaResaltadaRef.current = null;
+        scheduleRender();
+      }
+    };
+  }, [cmdText, rutas, layoutVersion, opciones.marcarRutas]);
+
   // --- UI (delegada al componente de visualización) ---
   return (
     <VisorPanelView
@@ -537,6 +647,8 @@ function App() {
       zonas={zonas}
       depComunicacion={depComunicacion}
       onZonaAccion={handleZonaAccion}
+      opciones={opciones}
+      setOpcion={setOpcion}
     />
   );
 }
