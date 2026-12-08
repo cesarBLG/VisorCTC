@@ -74,6 +74,14 @@ function App() {
   const [cejes, setCejes] = useState([]); // Contadores de ejes -> topic cejes/...
   // Zonas de control of this banda, as seen by this client (sent by the server).
   const [zonas, setZonas] = useState([]);
+  // User of this client ({ Nombre, Rol, Invitado }), sent by the server.
+  const [usuario, setUsuario] = useState(null);
+  // Espectadores only watch: no commands nor train numbering.
+  const puedeMandar = usuario?.Rol === "Supervisor" || usuario?.Rol === "Operador";
+  const puedeMandarRef = useRef(puedeMandar);
+  puedeMandarRef.current = puedeMandar;
+  // Reconnects the WebSocket at once (to act as a newly logged-in user).
+  const reconectarRef = useRef(() => {});
   // Dependencia -> true while its interlocking data is valid (DEP_DAT = 1).
   const [depComunicacion, setDepComunicacion] = useState({});
   const depComunicacionRef = useRef({});
@@ -155,6 +163,7 @@ function App() {
 
     let retry = true;
     let reconnectTimer = null;
+    let reconectarYa = false;
 
     function setupWs() {
       const wsProtocol = window.location.protocol === "https:" ? "wss" : "ws";
@@ -162,15 +171,19 @@ function App() {
       wsRef.current = ws;
       ws.onopen = () => {}
       ws.onclose = () => {
+        // A replaced socket (closed by the cleanup: React StrictMode, hot
+        // reload) may close after its successor got the state: ignore it.
+        if (wsRef.current !== ws) return;
         console.error("WebSocket closed");
         stateRef.current = {};
         scheduleRender();
         // Without the server this client controls nothing.
         depComunicacionRef.current = {};
         setDepComunicacion({});
-        setZonas((prev) => prev.map((z) => ({ ...z, Estado: "no_controlada", Propia: false, Tomar: false, Ceder: false })));
+        setZonas((prev) => prev.map((z) => ({ ...z, Estado: "no_controlada", Propia: false, Tomar: false, Ceder: false, Ofrecer: false, Retirar: false, Anular: false, Destinatarios: [] })));
         if (retry) {
-          reconnectTimer = setTimeout(setupWs, 1000);
+          reconnectTimer = setTimeout(setupWs, reconectarYa ? 0 : 1000);
+          reconectarYa = false;
         }
       }
       ws.onerror = () => {
@@ -179,9 +192,20 @@ function App() {
         console.error("WebSocket error");
       }
       ws.onmessage = (msg) => {
+        if (wsRef.current !== ws) return;
         const data = JSON.parse(msg.data);
         if (data.type === "zonas") {
           setZonas(data.zonas);
+          return;
+        }
+        if (data.type === "usuario") {
+          setUsuario({ Nombre: data.Nombre, Rol: data.Rol, Invitado: data.Invitado });
+          if (data.Rol !== "Supervisor" && data.Rol !== "Operador") {
+            cmdTextRef.current = "";
+            setCmdText("");
+            setNumeraTrenCv("");
+            setMePendiente("");
+          }
           return;
         }
         if (data.topic) {
@@ -211,7 +235,7 @@ function App() {
               if (comunicacionCambiada) setDepComunicacion({ ...depComunicacionRef.current });
               scheduleRender();
             } else if (j.Tipo === "RespuestaÓrdenes") {
-              if (j.Mensaje.Respuesta === 1 && j.Mensaje.Rechazo === 0) {
+              if (j.Mensaje.Respuesta === 1 && j.Mensaje.Rechazo === 0 && puedeMandarRef.current) {
                 setMePendiente(j.Mensaje.Comando);
               }
             }
@@ -227,6 +251,16 @@ function App() {
       };
     }
     setupWs();
+    reconectarRef.current = () => {
+      const ws = wsRef.current;
+      if (ws && ws.readyState !== WebSocket.CLOSED) {
+        reconectarYa = true;
+        ws.close();
+      } else {
+        clearTimeout(reconnectTimer);
+        setupWs();
+      }
+    };
 
     // Cargar la lista de CVs para los contadores de ejes desde el servidor.
     let cancelledFetch = false;
@@ -258,12 +292,15 @@ function App() {
       retry = false;
       clearTimeout(reconnectTimer);
       cancelledFetch = true;
-      wsRef.current?.close();
+      const ws = wsRef.current;
+      wsRef.current = null;
+      ws?.close();
     }
   }, []);
 
   // --- LEFT CLICK HANDLER (select/deselect) ---
   const handleLeftClick = (element) => {
+    if (!puedeMandarRef.current) return;
     if (!element.MandoPredeterminado && element.Tipo === "CV") {
       setNumeraTrenCv(`${element.Estación}:${element.Id}`);
       return;
@@ -298,6 +335,7 @@ function App() {
   const handleMiddleClick = (e, el) => {
     setCmdText([])
     e.preventDefault();
+    if (!puedeMandarRef.current) return;
     if (!el.Mandos || el.Mandos.length === 0) return;
 
     const menuWidth = 150;
@@ -419,11 +457,39 @@ function App() {
     }
   };
 
-  // Tomar / ceder una zona de control.
-  const handleZonaAccion = (id, accion) => {
+  // Tomar / ceder / retirar una zona de control, o anular su oferta.
+  // destinatario: user a Supervisor offers the zona to (null: anyone).
+  const handleZonaAccion = (id, accion, destinatario = null) => {
     if (wsRef.current?.readyState === WebSocket.OPEN) {
-      wsRef.current.send(JSON.stringify({ type: "zona", accion, Id: id }));
+      wsRef.current.send(JSON.stringify({ type: "zona", accion, Id: id, Destinatario: destinatario }));
     }
+  };
+
+  // Change user: the server sets the session cookie, and the WebSocket is
+  // reopened so the server sees the new user. Returns an error text or null.
+  const handleLogin = async (nombre, password) => {
+    try {
+      const res = await fetch(`${API_BASE}/login`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ usuario: nombre, password }),
+      });
+      if (!res.ok) return (await res.json().catch(() => ({}))).error || `Error ${res.status}`;
+    } catch {
+      return "Sin conexión con el servidor";
+    }
+    reconectarRef.current();
+    return null;
+  };
+  // Back to a guest user.
+  const handleLogout = async () => {
+    try {
+      await fetch(`${API_BASE}/logout`, { method: "POST" });
+    } catch {
+      // The cookie stays: nothing else to do.
+      return;
+    }
+    reconectarRef.current();
   };
 
   const handleCvAction = (ceje, par) => {
@@ -647,6 +713,10 @@ function App() {
       zonas={zonas}
       depComunicacion={depComunicacion}
       onZonaAccion={handleZonaAccion}
+      usuario={usuario}
+      puedeMandar={puedeMandar}
+      onLogin={handleLogin}
+      onLogout={handleLogout}
       opciones={opciones}
       setOpcion={setOpcion}
     />

@@ -87,6 +87,8 @@ node server.js config/mi_ctc.json
 | `Layout` | Ruta del SVG del panel videográfico servido en la raíz (`/`). Se recarga automáticamente cuando cambia en disco. | `config/layout.svg` si no hay `Bandas`; si las hay, no se sirve panel en la raíz |
 | `Bandas` | Bandas de regulación. Cada clave es el nombre de la banda (letras, dígitos, `-` o `_`; no `api` ni `assets`) y su valor indica el SVG de la banda en `Layout`, su nombre visible en `Nombre` (pestaña del navegador `CTC - <Nombre>` y lista de bandas; por defecto, la clave) y, en `Dependencias`, los IDs de las dependencias (estaciones) que regula. Cada banda se sirve en `/<nombre>/`. | Sin bandas |
 | `Zonas` | Zonas de control que se asignan a los operadores (ver más abajo). | Sin zonas: cualquier puesto puede mandar sobre todo |
+| `Usuarios` | Ruta del fichero de usuarios (ver *Usuarios y roles*). | `usuarios.txt` en la carpeta del fichero de configuración |
+| `RolInvitado` | Rol de los usuarios invitados: `Espectador`, `Operador` o `Supervisor`. | `Espectador` |
 | `Numerador` | Activa el numerador de trenes del CTC. | Desactivado |
 | `ENCEs` | Array con las rutas de los ficheros JSON de configuración de topología de cada enclavamiento. | Vacío (`[]`) |
 
@@ -134,7 +136,7 @@ Cada banda muestra solo los CVs y contadores de ejes de sus `Dependencias`: un c
 
 ### Zonas de control
 
-Las órdenes y la numeración manual solo se aceptan del puesto (cliente) que controla la zona del elemento:
+Las órdenes y la numeración manual solo se aceptan del usuario que controla la zona del elemento, desde un puesto (cliente) cuya banda contiene la zona:
 
 ```json
 "Zonas": {
@@ -149,14 +151,46 @@ Las órdenes y la numeración manual solo se aceptan del puesto (cliente) que co
 * `Nombre`: mnemónico del indicador (por defecto, el ID de la zona).
 * Los elementos que no pertenecen a ninguna zona no tienen restricción.
 
-Una banda contiene las zonas que tocan alguna de sus dependencias. El primer puesto que entra en una banda toma todas sus zonas libres. Con el botón derecho sobre el indicador de una zona se puede **ceder** (ofrecer) una zona propia, o **tomar** una zona libre u ofrecida. Así se recupera también una zona propia ofrecida. Al desconectarse un puesto, sus zonas quedan libres.
+Una banda contiene las zonas que tocan alguna de sus dependencias. El control de las zonas es de los usuarios (ver *Usuarios y roles*), no de los puestos:
+
+* Al entrar un puesto de un `Supervisor` u `Operador`, toma todas las zonas de su banda libres u ofrecidas a todos o a su usuario.
+* Con el botón derecho sobre el indicador de una zona:
+  * **Tomar zona**: una zona libre, u ofrecida a todos o a este usuario.
+  * **Ceder zona** / **Ceder a ▸ *supervisor***: un `Operador` ofrece una zona propia a todos o a un `Supervisor` activo concreto.
+  * **Ofrecer a todos** / **Ofrecer a ▸ *usuario***: un `Supervisor` ofrece una zona propia a todos o a un `Operador` o `Supervisor` activo concreto.
+  * Un usuario está activo si tiene algún puesto conectado en una banda que contiene la zona.
+  * **Retirar zona**: un `Supervisor` toma por la fuerza una zona controlada por otro usuario (incluso otro `Supervisor`).
+  * **Anular oferta**: quien controla la zona retira la oferta.
+* Quien ofrece una zona la sigue controlando hasta que un destinatario la toma.
+* Un mismo usuario puede abrir puestos en distintas bandas; controla sus zonas desde cualquiera de sus puestos cuya banda las contenga. Cuando no le queda ningún puesto conectado en una banda que contenga la zona, la zona queda libre.
 
 Indicadores en la parte superior de la ventana:
 
-* Fondo: negro, no controlada por este puesto; rojo, controlada; azul, cedida por este puesto, que aún la controla; naranja, ofrecida por otro puesto.
+* Fondo: negro, no controlada por este usuario; rojo, controlada; azul, cedida por este usuario, que aún la controla; naranja, ofrecida a este usuario (o a todos).
+* El menú y la descripción emergente de la zona indican quién la controla y a quién está ofrecida.
 * Mnemónico amarillo intermitente: sin comunicación con algún enclavamiento de la zona (`DEP_DAT` ≠ 1).
 * Barra superior, numeración: verde si `Numerador` está activado y negro si no. Barra inferior, enrutamiento: siempre negro (manual).
 
-Las respuestas de órdenes (mando especial pendiente) solo llegan al puesto que controla la zona.
+Las respuestas de órdenes (mando especial pendiente) solo llegan a los puestos que controlan la zona.
+
+### Usuarios y roles
+
+Cada puesto actúa como un usuario con uno de estos roles:
+
+* `Supervisor`: manda y numera en sus zonas, ofrece las suyas a todos o a usuarios concretos y retira zonas a cualquiera.
+* `Operador`: manda y numera en sus zonas, toma zonas libres u ofrecidas y cede las suyas (a todos o a un `Supervisor`).
+* `Espectador`: solo visualización; no puede tomar zonas, enviar órdenes ni numerar trenes.
+
+Al conectarse sin sesión, cada puesto recibe un usuario invitado temporal distinto (`Invitado 1`, `Invitado 2`…) con el rol `RolInvitado` (por defecto `Espectador`). El usuario y su rol se muestran en la barra superior; pulsando sobre ellos se puede entrar como otro usuario con su contraseña, o *Cerrar sesión* para volver a invitado.
+
+Los usuarios registrados se guardan en el fichero `Usuarios` (por defecto `config/usuarios.txt`), una línea por usuario `nombre:Rol:salt:hash` (contraseña con *scrypt* y sal aleatoria). El fichero se lee en cada entrada y conexión, así que los cambios se aplican sin reiniciar el servidor. Se gestiona con:
+
+```bash
+node usuarios.js alta <usuario> <Supervisor|Operador|Espectador> [fichero]   # añadir o cambiar contraseña/rol
+node usuarios.js baja <usuario> [fichero]
+node usuarios.js lista [fichero]
+```
+
+La contraseña se pide por teclado (o se lee de la entrada estándar). Al entrar, el servidor guarda una cookie de sesión firmada, válida 12 horas y común a todas las bandas, para no tener que volver a identificarse. La clave de firma se crea en `sesiones.key`, junto al fichero de usuarios; borrarla cierra todas las sesiones. Cambiar la contraseña de un usuario o darlo de baja cierra también sus sesiones.
 
 El puerto del servidor (8080 por defecto) se puede cambiar con la variable de entorno `PORT`.

@@ -1,17 +1,30 @@
 // ---- Zonas de control ----
-// A zona groups the elements an operator (a connected client) controls. By
-// default a zona covers the dependencia with its same ID; it can also cover
-// several dependencias ("Dependencias") and/or single elements ("Elementos",
-// as "DEP:ID": agujas, bloqueos, señales...). An element listed in a zona's
-// Elementos belongs to that zona even if its dependencia is in another one.
+// A zona groups the elements a user controls. By default a zona covers the
+// dependencia with its same ID; it can also cover several dependencias
+// ("Dependencias") and/or single elements ("Elementos", as "DEP:ID": agujas,
+// bloqueos, señales...). An element listed in a zona's Elementos belongs to
+// that zona even if its dependencia is in another one.
 //
-// The first client to open a banda that contains a free zona takes control of
-// it. The controller can offer (ceder) the zona; while offered, any client
-// whose banda contains it can take it (and the controller can take it back).
-// When a client disconnects its zonas become free (no controller).
+// Control belongs to users, not to clients: every client of the controlling
+// user whose banda contains the zona may command it. Only Supervisor and
+// Operador users take zonas (Espectador only watches):
+// - A new client of such a user takes every zona of its banda it may take:
+//   free ones, and those offered to anyone or to that user.
+// - The controller can offer (ceder) the zona to anyone or to a given active
+//   user (one with a client whose banda contains the zona): an Operador only
+//   to a Supervisor, a Supervisor to any Operador or Supervisor. While offered, the recipients can take it and the controller
+//   keeps it until then; the controller can cancel the offer.
+// - A Supervisor can take (retirar) any zona from whoever controls it.
+// - A zona becomes free when its controller has no client left whose banda
+//   contains it.
 //
 // Clients are opaque objects (the WebSocket connections); each one must carry
-// its banda as client.banda ({ dependencias: Set | null }).
+// its banda as client.banda ({ dependencias: Set | null }) and its user as
+// client.usuario ({ nombre, rol }).
+
+import { puedeOperar } from "./usuarios.js";
+
+const esSupervisor = (client) => client.usuario?.rol === "Supervisor";
 
 export default class Zonas {
   constructor(cfgZonas, { numeracion = false, dependenciasConocidas = new Set() } = {}) {
@@ -42,8 +55,9 @@ export default class Zonas {
         // Every dependencia the zona touches (whole or in part): decides the
         // bandas it belongs to and its communication status.
         todas: new Set(),
-        controlador: null,
+        controlador: null, // user name
         ofrecida: false,
+        destinatario: null, // user the zona is offered to (null: anyone)
       };
       for (const dep of dependencias) {
         const otra = this.porDependencia.get(dep);
@@ -113,13 +127,19 @@ export default class Zonas {
     return refs;
   }
 
+  // Whether the client may command the zona: its user controls it and the
+  // client's banda contains it.
+  controla(client, zona) {
+    return zona.controlador != null && zona.controlador === client.usuario?.nombre && this.enBanda(zona, client.banda);
+  }
+
   // Zona the client lacks in order to send this command, or null if it may
   // send it. Elements that belong to no zona are not restricted.
   zonaNoControlada(client, comando) {
     if (!this.activo) return null;
     for (const { dep, id } of this.referencias(comando)) {
       const zona = this.zonaDe(dep, id);
-      if (zona && zona.controlador !== client) return zona;
+      if (zona && !this.controla(client, zona)) return zona;
     }
     return null;
   }
@@ -130,69 +150,139 @@ export default class Zonas {
     const s = String(elemento ?? "");
     const sep = s.indexOf(":");
     const zona = sep > 0 ? this.zonaDe(s.slice(0, sep), s.slice(sep + 1)) : this.zonaDe(s, null);
-    return zona && zona.controlador !== client ? zona : null;
+    return zona && !this.controla(client, zona) ? zona : null;
   }
 
-  // A new client gets every free zona of its banda.
+  static liberar(zona) {
+    zona.controlador = null;
+    zona.ofrecida = false;
+    zona.destinatario = null;
+  }
+
+  static asignar(zona, nombre) {
+    zona.controlador = nombre;
+    zona.ofrecida = false;
+    zona.destinatario = null;
+  }
+
+  // A new client takes every zona of its banda that its user may take.
   conectar(client) {
     for (const zona of this.zonas.values()) {
-      if (!zona.controlador && this.enBanda(zona, client.banda)) {
-        zona.controlador = client;
-        zona.ofrecida = false;
-      }
+      if (this.puedeTomar(client, zona)) Zonas.asignar(zona, client.usuario.nombre);
     }
   }
 
-  desconectar(client) {
+  // otros: the clients still connected.
+  desconectar(client, otros) {
+    const nombre = client.usuario?.nombre;
     for (const zona of this.zonas.values()) {
-      if (zona.controlador === client) {
-        zona.controlador = null;
-        zona.ofrecida = false;
-      }
+      if (zona.controlador == null || zona.controlador !== nombre) continue;
+      if (!otros.some((c) => c !== client && this.controla(c, zona))) Zonas.liberar(zona);
     }
   }
 
+  // Free (not offered to someone else) or offered to anyone or to this user.
   puedeTomar(client, zona) {
-    return this.enBanda(zona, client.banda) && (!zona.controlador || zona.ofrecida);
+    const nombre = client.usuario?.nombre;
+    if (!puedeOperar(client.usuario) || !this.enBanda(zona, client.banda) || zona.controlador === nombre) return false;
+    if (zona.ofrecida) return zona.destinatario == null || zona.destinatario === nombre;
+    return !zona.controlador;
   }
 
+  // Offer one's own zona to anyone.
   puedeCeder(client, zona) {
-    return zona.controlador === client && !zona.ofrecida;
+    return puedeOperar(client.usuario) && this.controla(client, zona) && !zona.ofrecida;
   }
 
-  // Take a free or offered zona (taking back one's own offered zona cancels the offer).
-  tomar(client, id) {
+  // A Supervisor offers a zona it controls to anyone or to a user (also to
+  // change the recipient of an offer).
+  puedeOfrecer(client, zona) {
+    return esSupervisor(client) && this.controla(client, zona);
+  }
+
+  // A Supervisor takes a zona it could not take otherwise.
+  puedeRetirar(client, zona) {
+    return esSupervisor(client) && this.enBanda(zona, client.banda) &&
+      !!zona.controlador && zona.controlador !== client.usuario.nombre && !this.puedeTomar(client, zona);
+  }
+
+  // Cancel an offer: the controller.
+  puedeAnular(client, zona) {
+    return zona.ofrecida && this.controla(client, zona);
+  }
+
+  // Users the client may offer the zona to by name: the active users (those
+  // with a client whose banda contains the zona) that may operate, but the
+  // client's own; for an Operador, only Supervisors. clientes: the connected
+  // clients.
+  destinatarios(client, zona, clientes) {
+    if (!this.puedeOfrecer(client, zona) && !this.puedeCeder(client, zona)) return [];
+    const nombres = new Set();
+    for (const c of clientes) {
+      const u = c.usuario;
+      if (!puedeOperar(u) || u.nombre === client.usuario.nombre || !this.enBanda(zona, c.banda)) continue;
+      if (esSupervisor(client) || esSupervisor(c)) nombres.add(u.nombre);
+    }
+    return [...nombres].sort((a, b) => a.localeCompare(b, "es"));
+  }
+
+  // Returns whether the action was done. destinatario: for "ceder", the name
+  // of the user the zona is offered to (null: anyone). clientes: the
+  // connected clients.
+  accion(client, accion, id, destinatario = null, clientes = []) {
     const zona = this.zonas.get(id);
-    if (!zona || !this.puedeTomar(client, zona)) return false;
-    zona.controlador = client;
-    zona.ofrecida = false;
-    return true;
+    if (!zona) return false;
+    switch (accion) {
+      case "tomar":
+        if (!this.puedeTomar(client, zona)) return false;
+        Zonas.asignar(zona, client.usuario.nombre);
+        return true;
+      case "retirar":
+        if (!this.puedeRetirar(client, zona)) return false;
+        Zonas.asignar(zona, client.usuario.nombre);
+        return true;
+      case "ceder":
+        if (!this.puedeOfrecer(client, zona) && !this.puedeCeder(client, zona)) return false;
+        if (destinatario != null && !this.destinatarios(client, zona, clientes).includes(destinatario)) return false;
+        zona.ofrecida = true;
+        zona.destinatario = destinatario;
+        return true;
+      case "anular":
+        if (!this.puedeAnular(client, zona)) return false;
+        zona.ofrecida = false;
+        zona.destinatario = null;
+        return true;
+    }
+    return false;
   }
 
-  ceder(client, id) {
-    const zona = this.zonas.get(id);
-    if (!zona || !this.puedeCeder(client, zona)) return false;
-    zona.ofrecida = true;
-    return true;
-  }
-
-  // Zonas of the client's banda, as seen by that client.
-  mensajePara(client) {
+  // Zonas of the client's banda, as seen by that client. clientes: the
+  // connected clients.
+  mensajePara(client, clientes = []) {
     const zonas = [];
     for (const zona of this.zonas.values()) {
       if (!this.enBanda(zona, client.banda)) continue;
-      const propia = zona.controlador === client;
+      const propia = this.controla(client, zona);
+      const tomar = this.puedeTomar(client, zona);
       zonas.push({
         Id: zona.id,
         Nombre: zona.nombre,
         Dependencias: [...zona.todas],
-        // controlada: by this client; cedida: offered by this client (which
-        // still controls it); ofrecida: offered by another client;
-        // no_controlada: free or controlled by another client.
-        Estado: propia ? (zona.ofrecida ? "cedida" : "controlada") : zona.ofrecida ? "ofrecida" : "no_controlada",
+        // controlada: by this user; cedida: offered by this user (which
+        // still controls it); ofrecida: this user may take it;
+        // no_controlada: free or controlled by another user.
+        Estado: propia ? (zona.ofrecida ? "cedida" : "controlada") : zona.ofrecida && tomar ? "ofrecida" : "no_controlada",
         Propia: propia,
-        Tomar: this.puedeTomar(client, zona),
+        Controlador: zona.controlador,
+        Ofrecida: zona.ofrecida,
+        Destinatario: zona.destinatario,
+        Tomar: tomar,
         Ceder: this.puedeCeder(client, zona),
+        Ofrecer: this.puedeOfrecer(client, zona),
+        Retirar: this.puedeRetirar(client, zona),
+        Anular: this.puedeAnular(client, zona),
+        // Users this client may offer the zona to by name.
+        Destinatarios: this.destinatarios(client, zona, clientes),
         // "manual" | "SGR" | "CTC"
         Numeracion: this.numeracion ? "CTC" : "manual",
         Enrutamiento: "manual",

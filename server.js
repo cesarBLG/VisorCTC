@@ -8,6 +8,7 @@ import numerador from "./numerador.js";
 import replaceUseWithGroups from "./convertSvg.js";
 import Zonas from "./zonas.js";
 import calcularRutas from "./rutas.js";
+import { ROLES, puedeOperar, verificar, Sesiones, leerCookie, COOKIE, DURACION_SESION } from "./usuarios.js";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -27,6 +28,21 @@ try {
 } catch (err) {
   console.error(`❌ Could not load config from ${configPath}:`, err.message);
 }
+
+// ---- Usuarios ----
+// Registered users (Supervisor / Operador / Espectador) in a text file; any
+// other client is a guest with the role RolInvitado.
+const ficheroUsuarios = config.Usuarios || path.join(path.dirname(configPath), "usuarios.txt");
+const rolInvitado = config.RolInvitado ?? "Espectador";
+if (!ROLES.includes(rolInvitado)) {
+  console.error(`❌ RolInvitado must be one of ${ROLES.join(", ")}: guests will be Espectador`);
+}
+const ROL_INVITADO = ROLES.includes(rolInvitado) ? rolInvitado : "Espectador";
+if (!fs.existsSync(ficheroUsuarios)) {
+  console.warn(`⚠️ Users file ${ficheroUsuarios} not found: only guests (${ROL_INVITADO}) can connect. Add users with: node usuarios.js alta <usuario> <rol> ${ficheroUsuarios}`);
+}
+const sesiones = new Sesiones(ficheroUsuarios, path.join(path.dirname(ficheroUsuarios), "sesiones.key"));
+let numInvitado = 0;
 
 // ---- MQTT Setup ----
 const mqttUrl = config.MQTT?.Host || "mqtt://localhost:1883";
@@ -120,6 +136,29 @@ for (const [prefix, banda] of bandas) {
   router.get("/api/banda", (req, res) => {
     res.json({ Id: banda.nombre, Nombre: banda.titulo });
   });
+  // The session cookie is shared by every banda (Path=/). The client
+  // reconnects its WebSocket afterwards to act as the new user.
+  router.post("/api/login", express.json(), async (req, res) => {
+    const { usuario, password } = req.body || {};
+    const u = await verificar(ficheroUsuarios, usuario, password).catch(() => null);
+    if (!u) {
+      console.warn(`⚠️ Failed login for user "${String(usuario ?? "")}"`);
+      return res.status(401).json({ error: "Usuario o contraseña incorrectos" });
+    }
+    console.log(`🔑 Login: ${u.nombre} (${u.rol})`);
+    res.cookie(COOKIE, sesiones.crear(u), {
+      httpOnly: true,
+      sameSite: "strict",
+      secure: req.secure,
+      path: "/",
+      maxAge: DURACION_SESION,
+    });
+    res.json({ Nombre: u.nombre, Rol: u.rol });
+  });
+  router.post("/api/logout", (req, res) => {
+    res.clearCookie(COOKIE, { httpOnly: true, sameSite: "strict", secure: req.secure, path: "/" });
+    res.json({});
+  });
   if (prefix) {
     // The client finds its API relative to its own path, so it must be
     // loaded from /<banda>/ (with the trailing slash).
@@ -167,6 +206,10 @@ server.on("upgrade", (req, socket, head) => {
   }
   wss.handleUpgrade(req, socket, head, (ws) => {
     ws.banda = bandas.get(prefix);
+    // The session's user, or a new guest for each client.
+    const u = sesiones.usuario(leerCookie(req.headers.cookie, COOKIE));
+    ws.usuario = u ? { nombre: u.nombre, rol: u.rol, invitado: false }
+      : { nombre: `Invitado ${++numInvitado}`, rol: ROL_INVITADO, invitado: true };
     wss.emit("connection", ws, req);
   });
 });
@@ -250,7 +293,8 @@ const sendTo = (client, msg) => {
 };
 const broadcastZonas = () => {
   if (!zonas.activo) return;
-  wss.clients.forEach((client) => sendTo(client, zonas.mensajePara(client)));
+  const clientes = [...wss.clients];
+  clientes.forEach((client) => sendTo(client, zonas.mensajePara(client, clientes)));
 };
 const rechazar = (client, motivo) => {
   sendTo(client, { topic: "log", payload: motivo });
@@ -384,12 +428,13 @@ mqttClient.on("message", (topic, message) => {
 });
 
 wss.on("connection", (ws) => {
-  console.log("🖥️ WebSocket client connected");
+  console.log(`🖥️ WebSocket client connected: ${ws.usuario.nombre} (${ws.usuario.rol}), banda ${ws.banda.nombre ?? "(root)"}`);
   ws.send(JSON.stringify({ type: "init", message: "Connected to server" }));
+  ws.send(JSON.stringify({ type: "usuario", Nombre: ws.usuario.nombre, Rol: ws.usuario.rol, Invitado: ws.usuario.invitado }));
   zonas.conectar(ws);
   broadcastZonas();
   ws.on("close", () => {
-    zonas.desconectar(ws);
+    zonas.desconectar(ws, [...wss.clients]);
     broadcastZonas();
   });
   ws.on("message", (msg) => {
@@ -400,7 +445,12 @@ wss.on("connection", (ws) => {
       console.warn("⚠️ Invalid WebSocket message:", String(msg));
       return;
     }
-    console.log("📨 WebSocket received:", data);
+    console.log(`📨 WebSocket received (${ws.usuario.nombre}):`, data);
+    // Espectadores only watch: no commands, numbering nor zona actions.
+    if (!puedeOperar(ws.usuario) && ["mando", "numerar", "zona", "mqtt"].includes(data.type)) {
+      rechazar(ws, `Acción no permitida al rol ${ws.usuario.rol}`);
+      return;
+    }
     if (data.type === "mando") {
       const zona = zonas.zonaNoControlada(ws, data.message);
       if (zona) {
@@ -423,11 +473,10 @@ wss.on("connection", (ws) => {
       }
       numeradorTrenes?.asignarTrenManual(data.payload.Id, data.payload.Tren);
     } else if (data.type === "zona") {
-      const ok = data.accion === "tomar" ? zonas.tomar(ws, data.Id)
-        : data.accion === "ceder" ? zonas.ceder(ws, data.Id)
-        : false;
+      const destinatario = typeof data.Destinatario === "string" ? data.Destinatario : null;
+      const ok = zonas.accion(ws, data.accion, data.Id, destinatario, [...wss.clients]);
       if (ok) {
-        console.log(`Zona ${data.Id}: ${data.accion}`);
+        console.log(`Zona ${data.Id}: ${data.accion}${destinatario ? ` a ${destinatario}` : ""} (${ws.usuario.nombre})`);
         broadcastZonas();
       } else {
         rechazar(ws, `No se puede ${data.accion} la zona ${data.Id}`);
