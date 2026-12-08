@@ -8,7 +8,10 @@ import numerador from "./numerador.js";
 import replaceUseWithGroups from "./convertSvg.js";
 import Zonas from "./zonas.js";
 import calcularRutas from "./rutas.js";
-import { ROLES, puedeOperar, verificar, Sesiones, leerCookie, COOKIE, DURACION_SESION } from "./usuarios.js";
+import {
+  ROLES, puedeOperar, verificar, Sesiones, leerCookie, leerUsuarios, guardarUsuario, borrarUsuario, ErrorUsuario,
+  COOKIE, DURACION_SESION,
+} from "./usuarios.js";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -118,6 +121,85 @@ for (const banda of bandas.values()) {
 // ---- Express Setup ----
 const clientDist = path.join(__dirname, "client/dist");
 
+// ---- Users API (the same below every banda) ----
+// The session cookie is shared by every banda (Path=/). After a login the
+// client reconnects its WebSocket to act as the new user.
+const apiUsuarios = express.Router();
+const usuarioSesion = (req) => sesiones.usuario(leerCookie(req.headers.cookie, COOKIE));
+const opcionesCookie = (req) => ({ httpOnly: true, sameSite: "strict", secure: req.secure, path: "/" });
+const iniciarSesion = (req, res, u) => res.cookie(COOKIE, sesiones.crear(u), { ...opcionesCookie(req), maxAge: DURACION_SESION });
+// Answers bad requests (ErrorUsuario) with their message.
+const manejar = (fn) => async (req, res) => {
+  try {
+    await fn(req, res);
+  } catch (err) {
+    if (err instanceof ErrorUsuario) return res.status(400).json({ error: err.message });
+    console.error("❌ Users API:", err);
+    res.status(500).json({ error: "Error del servidor" });
+  }
+};
+// Only for Supervisors (as stored in the users file now).
+const soloSupervisor = (req, res, next) => {
+  const u = usuarioSesion(req);
+  if (u?.rol !== "Supervisor") return res.status(403).json({ error: "Solo para supervisores" });
+  req.usuario = u;
+  next();
+};
+
+apiUsuarios.post("/login", express.json(), manejar(async (req, res) => {
+  const { usuario, password } = req.body || {};
+  const u = await verificar(ficheroUsuarios, usuario, password);
+  if (!u) {
+    console.warn(`⚠️ Failed login for user "${String(usuario ?? "")}"`);
+    return res.status(401).json({ error: "Usuario o contraseña incorrectos" });
+  }
+  console.log(`🔑 Login: ${u.nombre} (${u.rol})`);
+  iniciarSesion(req, res, u);
+  res.json({ Nombre: u.nombre, Rol: u.rol });
+}));
+apiUsuarios.post("/logout", (req, res) => {
+  res.clearCookie(COOKIE, opcionesCookie(req));
+  res.json({});
+});
+// Change one's own password. The sessions of the user are bound to its
+// password, so the others end; this one gets a new cookie.
+apiUsuarios.post("/password", express.json(), manejar(async (req, res) => {
+  const { actual, nueva } = req.body || {};
+  const u = usuarioSesion(req);
+  if (!u) return res.status(401).json({ error: "Inicie sesión con un usuario registrado" });
+  if (!(await verificar(ficheroUsuarios, u.nombre, actual))) {
+    return res.status(403).json({ error: "Contraseña actual incorrecta" });
+  }
+  const nuevo = await guardarUsuario(ficheroUsuarios, u.nombre, u.rol, nueva);
+  console.log(`🔑 Password changed: ${u.nombre}`);
+  iniciarSesion(req, res, nuevo);
+  res.json({});
+}));
+// Operadores, managed by Supervisors.
+apiUsuarios.get("/operadores", soloSupervisor, (req, res) => {
+  const operadores = [...leerUsuarios(ficheroUsuarios).values()].filter((u) => u.rol === "Operador");
+  res.json(operadores.map((u) => u.nombre).sort((a, b) => a.localeCompare(b, "es")));
+});
+apiUsuarios.post("/operadores", soloSupervisor, express.json(), manejar(async (req, res) => {
+  const { usuario, password } = req.body || {};
+  await guardarUsuario(ficheroUsuarios, usuario, "Operador", password, { crear: true });
+  console.log(`👤 Operador ${usuario} created by ${req.usuario.nombre}`);
+  res.json({});
+}));
+apiUsuarios.delete("/operadores/:nombre", soloSupervisor, manejar(async (req, res) => {
+  const nombre = req.params.nombre;
+  if (leerUsuarios(ficheroUsuarios).get(nombre)?.rol !== "Operador") {
+    return res.status(404).json({ error: `No existe el operador ${nombre}` });
+  }
+  borrarUsuario(ficheroUsuarios, nombre);
+  console.log(`👤 Operador ${nombre} deleted by ${req.usuario.nombre}`);
+  // Its clients reconnect as guests (their session is no longer valid).
+  wss.clients.forEach((c) => {
+    if (!c.usuario.invitado && c.usuario.nombre === nombre) c.close(4001, "Usuario eliminado");
+  });
+  res.json({});
+}));
+
 for (const [prefix, banda] of bandas) {
   const router = express.Router();
   // Route to handle request and send the layout SVG
@@ -136,29 +218,7 @@ for (const [prefix, banda] of bandas) {
   router.get("/api/banda", (req, res) => {
     res.json({ Id: banda.nombre, Nombre: banda.titulo });
   });
-  // The session cookie is shared by every banda (Path=/). The client
-  // reconnects its WebSocket afterwards to act as the new user.
-  router.post("/api/login", express.json(), async (req, res) => {
-    const { usuario, password } = req.body || {};
-    const u = await verificar(ficheroUsuarios, usuario, password).catch(() => null);
-    if (!u) {
-      console.warn(`⚠️ Failed login for user "${String(usuario ?? "")}"`);
-      return res.status(401).json({ error: "Usuario o contraseña incorrectos" });
-    }
-    console.log(`🔑 Login: ${u.nombre} (${u.rol})`);
-    res.cookie(COOKIE, sesiones.crear(u), {
-      httpOnly: true,
-      sameSite: "strict",
-      secure: req.secure,
-      path: "/",
-      maxAge: DURACION_SESION,
-    });
-    res.json({ Nombre: u.nombre, Rol: u.rol });
-  });
-  router.post("/api/logout", (req, res) => {
-    res.clearCookie(COOKIE, { httpOnly: true, sameSite: "strict", secure: req.secure, path: "/" });
-    res.json({});
-  });
+  router.use("/api", apiUsuarios);
   if (prefix) {
     // The client finds its API relative to its own path, so it must be
     // loaded from /<banda>/ (with the trailing slash).

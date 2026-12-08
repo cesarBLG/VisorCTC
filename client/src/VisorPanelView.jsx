@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useState, useRef } from "react";
 import ContadoresEjes from "./cejes";
 import IndicadoresZonas from "./zonas";
+import MenuUsuario from "./usuario";
 
 // Visualización de mandos especiales (se colorean en rojo en el menú contextual).
 const MANDOS_ESPECIALES = {
@@ -161,114 +162,6 @@ function MenuOpciones({ opciones, setOpcion }) {
   );
 }
 
-const inputStyle = {
-  width: "100%",
-  boxSizing: "border-box",
-  padding: "6px 8px",
-  borderRadius: 4,
-  border: "1px solid rgba(255,255,255,0.15)",
-  background: "#2a2a2e",
-  color: "#fff",
-  marginBottom: 6,
-};
-
-// Current user and role; its menu changes to another user (or back to a guest).
-function MenuUsuario({ usuario, onLogin, onLogout }) {
-  const [abierto, setAbierto] = useState(false);
-  const [nombre, setNombre] = useState("");
-  const [password, setPassword] = useState("");
-  const [error, setError] = useState(null);
-  const [enviando, setEnviando] = useState(false);
-  const ref = useRef(null);
-  useEffect(() => {
-    if (!abierto) return;
-    const handler = (e) => {
-      if (ref.current && !ref.current.contains(e.target)) setAbierto(false);
-    };
-    document.addEventListener("mousedown", handler);
-    return () => document.removeEventListener("mousedown", handler);
-  }, [abierto]);
-
-  const entrar = async (e) => {
-    e.preventDefault();
-    setEnviando(true);
-    const err = await onLogin(nombre.trim(), password);
-    setEnviando(false);
-    setPassword("");
-    setError(err);
-    if (!err) {
-      setNombre("");
-      setAbierto(false);
-    }
-  };
-
-  return (
-    <div ref={ref} style={{ position: "relative" }}>
-      <button
-        onClick={() => { setAbierto((a) => !a); setError(null); }}
-        title="Cambiar de usuario"
-        style={{ ...zoomBtnStyle, whiteSpace: "nowrap" }}
-      >
-        {usuario ? `${usuario.Nombre} · ${usuario.Rol}` : "Sin conexión"}
-      </button>
-      {abierto && (
-        <form
-          onSubmit={entrar}
-          style={{
-            position: "absolute",
-            left: 0,
-            top: "calc(100% + 4px)",
-            zIndex: 200,
-            background: "#222",
-            border: "1px solid #555",
-            borderRadius: 6,
-            padding: 10,
-            width: 200,
-            fontSize: 13,
-          }}
-        >
-          <div style={{ fontWeight: 600, marginBottom: 8 }}>Cambiar de usuario</div>
-          <input
-            placeholder="Usuario"
-            autoComplete="username"
-            value={nombre}
-            onChange={(e) => setNombre(e.target.value)}
-            autoFocus
-            style={inputStyle}
-          />
-          <input
-            type="password"
-            placeholder="Contraseña"
-            autoComplete="current-password"
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            style={inputStyle}
-          />
-          {error && <div style={{ color: "#f66", marginBottom: 6 }}>{error}</div>}
-          <div style={{ display: "flex", gap: 6 }}>
-            <button
-              type="submit"
-              disabled={enviando || !nombre.trim()}
-              style={{ flex: 1, background: "#0a84ff", color: "#fff", border: "none", borderRadius: 4, padding: "5px 8px", cursor: "pointer" }}
-            >
-              Entrar
-            </button>
-            {usuario && !usuario.Invitado && (
-              <button
-                type="button"
-                onClick={() => { setAbierto(false); onLogout(); }}
-                style={{ flex: 1, background: "#666", color: "#fff", border: "none", borderRadius: 4, padding: "5px 8px", cursor: "pointer", whiteSpace: "nowrap" }}
-              >
-                Cerrar sesión
-              </button>
-            )}
-          </div>
-        </form>
-      )}
-    </div>
-  );
-}
-
 export default function VisorPanelView(
   {
     // refs al DOM gestionado por App
@@ -312,6 +205,7 @@ export default function VisorPanelView(
     puedeMandar,
     onLogin,
     onLogout,
+    apiBase,
     // opciones de usuario
     opciones,
     setOpcion,
@@ -442,7 +336,7 @@ export default function VisorPanelView(
               ))}
             </div>
           </div>
-          <MenuUsuario usuario={usuario} onLogin={onLogin} onLogout={onLogout} />
+          <MenuUsuario usuario={usuario} onLogin={onLogin} onLogout={onLogout} apiBase={apiBase} />
         </div>
 
         {/* Indicadores de control de zonas (centro) */}

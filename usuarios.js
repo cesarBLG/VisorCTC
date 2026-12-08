@@ -66,6 +66,34 @@ async function nuevoHash(password) {
   return { salt: salt.toString("hex"), hash: (await scrypt(password, salt)).toString("hex") };
 }
 
+// Errors meant for the person who asked (bad name, existing user...).
+export class ErrorUsuario extends Error {}
+
+// Adds a user (crear) or changes its role and password; returns the stored
+// user. The password is hashed before reading the file, so the read-modify-write
+// of the file does not interleave with other changes.
+export async function guardarUsuario(fichero, nombre, rol, password, { crear = false } = {}) {
+  if (!NOMBRE_RE.test(nombre ?? "")) throw new ErrorUsuario("Nombre de usuario no válido (letras, dígitos, '_', '-', '.')");
+  if (!ROLES.includes(rol)) throw new ErrorUsuario(`Rol no válido: use ${ROLES.join(", ")}`);
+  if (typeof password !== "string" || !password) throw new ErrorUsuario("La contraseña no puede estar vacía");
+  const u = { nombre, rol, ...(await nuevoHash(password)) };
+  const usuarios = leerUsuarios(fichero);
+  if (crear && usuarios.has(nombre)) throw new ErrorUsuario(`Ya existe el usuario ${nombre}`);
+  usuarios.set(nombre, u);
+  escribirUsuarios(fichero, usuarios);
+  return u;
+}
+
+// Deletes a user; returns it, or null if it did not exist.
+export function borrarUsuario(fichero, nombre) {
+  const usuarios = leerUsuarios(fichero);
+  const u = usuarios.get(nombre);
+  if (!u) return null;
+  usuarios.delete(nombre);
+  escribirUsuarios(fichero, usuarios);
+  return u;
+}
+
 // The user if the password is right, otherwise null.
 export async function verificar(fichero, nombre, password) {
   const u = leerUsuarios(fichero).get(String(nombre ?? ""));
@@ -170,16 +198,12 @@ async function cli([orden, ...args]) {
     if (process.stdin.isTTY && (await preguntar("Repita la contraseña: ")) !== password) {
       throw new Error("Las contraseñas no coinciden");
     }
-    const usuarios = leerUsuarios(fichero);
-    const existia = usuarios.has(nombre);
-    usuarios.set(nombre, { nombre, rol, ...(await nuevoHash(password)) });
-    escribirUsuarios(fichero, usuarios);
+    const existia = leerUsuarios(fichero).has(nombre);
+    await guardarUsuario(fichero, nombre, rol, password);
     console.log(`Usuario ${nombre} (${rol}) ${existia ? "modificado" : "añadido"} en ${fichero}`);
   } else if (orden === "baja") {
     const [nombre, fichero = FICHERO_DEFECTO] = args;
-    const usuarios = leerUsuarios(fichero);
-    if (!usuarios.delete(nombre)) throw new Error(`No existe el usuario ${nombre}`);
-    escribirUsuarios(fichero, usuarios);
+    if (!borrarUsuario(fichero, nombre)) throw new Error(`No existe el usuario ${nombre}`);
     console.log(`Usuario ${nombre} eliminado de ${fichero}`);
   } else if (orden === "lista") {
     const [fichero = FICHERO_DEFECTO] = args;

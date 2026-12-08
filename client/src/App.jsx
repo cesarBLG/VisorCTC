@@ -717,6 +717,7 @@ function App() {
       puedeMandar={puedeMandar}
       onLogin={handleLogin}
       onLogout={handleLogout}
+      apiBase={API_BASE}
       opciones={opciones}
       setOpcion={setOpcion}
     />

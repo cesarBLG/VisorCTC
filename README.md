@@ -181,7 +181,12 @@ Cada puesto actúa como un usuario con uno de estos roles:
 * `Operador`: manda y numera en sus zonas, toma zonas libres u ofrecidas y cede las suyas (a todos o a un `Supervisor`).
 * `Espectador`: solo visualización; no puede tomar zonas, enviar órdenes ni numerar trenes.
 
-Al conectarse sin sesión, cada puesto recibe un usuario invitado temporal distinto (`Invitado 1`, `Invitado 2`…) con el rol `RolInvitado` (por defecto `Espectador`). El usuario y su rol se muestran en la barra superior; pulsando sobre ellos se puede entrar como otro usuario con su contraseña, o *Cerrar sesión* para volver a invitado.
+Al conectarse sin sesión, cada puesto recibe un usuario invitado temporal distinto (`Invitado 1`, `Invitado 2`…) con el rol `RolInvitado` (por defecto `Espectador`). El usuario y su rol se muestran en la barra superior; pulsando sobre ellos se abre un menú con:
+
+* *Cambiar de usuario*: entrar como otro usuario con su contraseña.
+* *Cambiar contraseña* (usuarios registrados): pide la contraseña actual. Cierra las demás sesiones del usuario (no sus puestos ya conectados).
+* *Gestionar operadores* (`Supervisor`): lista los usuarios `Operador`, permite crear otros nuevos y eliminarlos. Los puestos conectados de un operador eliminado pasan a ser invitados y sus zonas quedan libres.
+* *Cerrar sesión* (usuarios registrados): volver a invitado.
 
 Los usuarios registrados se guardan en el fichero `Usuarios` (por defecto `config/usuarios.txt`), una línea por usuario `nombre:Rol:salt:hash` (contraseña con *scrypt* y sal aleatoria). El fichero se lee en cada entrada y conexión, así que los cambios se aplican sin reiniciar el servidor. Se gestiona con:
 
