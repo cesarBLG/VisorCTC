@@ -35,7 +35,7 @@ export function indexarRutas(rutas) {
 
 // SVG groups of a destination: a signal or a Destino (colateral, final de vía).
 export function elementosDestino(elements, ruta) {
-  const layers = ruta.TipoDestino === 'Señal' ? ['Señal', 'Destino'] : ['Destino', 'Señal'];
+  const layers = ruta.TipoDestino === 'Señal' ? ['Señal', 'Pantallas', 'Destino'] : ['Destino', 'Señal', 'Pantallas'];
   for (const layer of layers) {
     const comps = elements[`${ruta.Destino},${layer}`];
     if (comps?.length) return comps;
@@ -47,7 +47,7 @@ export function elementosDestino(elements, ruta) {
 // removes it. For a signal only its symbol ("objeto") is framed, not its
 // labels: the frame goes inside that group, so it follows its transform.
 export function enmarcar(el, color) {
-  const g = (el.Tipo === 'Señal' && q(el.Componente, 'objeto')) || el.Componente;
+  const g = ((el.Tipo === 'Señal' || el.Tipo === 'Pantallas') && q(el.Componente, 'objeto')) || el.Componente;
   const bbox = g.getBBox();
   const pad = 3;
   const rect = document.createElementNS(SVG_NS, 'rect');

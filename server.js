@@ -59,15 +59,17 @@ const mqttClient = mqtt.connect(mqttUrl, {
 });
 
 // ---- Bandas de regulación ----
-// Each banda is served at /<nombre>/ with its own layout SVG. A top-level
-// "Layout" (or no "Bandas" at all) keeps the single panel served at the root.
-// URL path prefix ("" for the root) -> { nombre, layout, svgCode, dependencias, cvs, cejes }
+// The client is served at the root and picks the banda to show; each banda has
+// its own layout SVG and data below /api/bandas/<nombre>. A top-level "Layout"
+// (or no "Bandas" at all) adds the banda BANDA_PRINCIPAL with every dependencia.
+// nombre -> { nombre, titulo, layout, svgCode, dependencias, cvs, cejes, rutas }
 // dependencias: IDs of the dependencias (stations) of the banda; null means all.
 const bandas = new Map();
-const RESERVED_NAMES = new Set(["api", "assets"]);
+const BANDA_PRINCIPAL = "principal";
+const RESERVED_NAMES = new Set(["api", "assets", ...(config.Layout || !config.Bandas ? [BANDA_PRINCIPAL] : [])]);
 for (const [nombre, banda] of Object.entries(config.Bandas || {})) {
   if (!/^[A-Za-z0-9_-]+$/.test(nombre) || RESERVED_NAMES.has(nombre)) {
-    console.error(`❌ Invalid banda name "${nombre}": use letters, digits, "-" or "_" (not "api" or "assets")`);
+    console.error(`❌ Invalid banda name "${nombre}": use letters, digits, "-" or "_" (not ${[...RESERVED_NAMES].map((n) => `"${n}"`).join(", ")})`);
     continue;
   }
   if (!banda?.Layout) {
@@ -78,7 +80,7 @@ for (const [nombre, banda] of Object.entries(config.Bandas || {})) {
     console.error(`❌ Banda "${nombre}": Dependencias must be a list of dependencia IDs`);
     continue;
   }
-  bandas.set(`/${nombre}`, {
+  bandas.set(nombre, {
     nombre,
     // Pretty name for the browser tab and the banda list.
     titulo: typeof banda.Nombre === "string" && banda.Nombre ? banda.Nombre : nombre,
@@ -91,7 +93,12 @@ for (const [nombre, banda] of Object.entries(config.Bandas || {})) {
   });
 }
 if (config.Layout || !config.Bandas) {
-  bandas.set("", { nombre: null, titulo: null, layout: config.Layout || "config/layout.svg", svgCode: null, dependencias: null, cvs: [], cejes: [], rutas: [] });
+  bandas.set(BANDA_PRINCIPAL, {
+    nombre: BANDA_PRINCIPAL,
+    titulo: "Principal",
+    layout: config.Layout || "config/layout.svg",
+    svgCode: null, dependencias: null, cvs: [], cejes: [], rutas: [],
+  });
 }
 
 function loadSvg(banda)
@@ -121,7 +128,7 @@ for (const banda of bandas.values()) {
 // ---- Express Setup ----
 const clientDist = path.join(__dirname, "client/dist");
 
-// ---- Users API (the same below every banda) ----
+// ---- Users API ----
 // The session cookie is shared by every banda (Path=/). After a login the
 // client reconnects its WebSocket to act as the new user.
 const apiUsuarios = express.Router();
@@ -200,72 +207,55 @@ apiUsuarios.delete("/operadores/:nombre", soloSupervisor, manejar(async (req, re
   res.json({});
 }));
 
-for (const [prefix, banda] of bandas) {
-  const router = express.Router();
-  // Route to handle request and send the layout SVG
-  router.get("/api/layout.svg", (req, res) => {
-    res.type("image/svg+xml").send(banda.svgCode);
-  });
-  router.get("/api/cv", (req, res) => {
-    res.json(banda.cvs);
-  });
-  router.get("/api/cejes", (req, res) => {
-    res.json(banda.cejes);
-  });
-  router.get("/api/rutas", (req, res) => {
-    res.json(banda.rutas);
-  });
-  router.get("/api/banda", (req, res) => {
-    res.json({ Id: banda.nombre, Nombre: banda.titulo });
-  });
-  router.use("/api", apiUsuarios);
-  if (prefix) {
-    // The client finds its API relative to its own path, so it must be
-    // loaded from /<banda>/ (with the trailing slash).
-    router.get("/", (req, res) => {
-      const [pathname, query] = req.originalUrl.split(/\?(.*)/s);
-      if (!pathname.endsWith("/")) {
-        return res.redirect(301, `${pathname}/${query !== undefined ? `?${query}` : ""}`);
-      }
-      res.sendFile(path.join(clientDist, "index.html"));
-    });
-  }
-  app.use(prefix || "/", router);
-}
+// ---- Bandas API ----
+// The list of bandas, for the client's selector, and the data of each one.
+app.get("/api/bandas", (req, res) => {
+  res.json([...bandas.values()].map(({ nombre, titulo }) => ({ Id: nombre, Nombre: titulo })));
+});
+const apiBanda = express.Router({ mergeParams: true });
+apiBanda.use((req, res, next) => {
+  req.banda = bandas.get(req.params.banda);
+  if (!req.banda) return res.status(404).json({ error: `No existe la banda ${req.params.banda}` });
+  next();
+});
+apiBanda.get("/layout.svg", (req, res) => {
+  res.type("image/svg+xml").send(req.banda.svgCode);
+});
+apiBanda.get("/cv", (req, res) => res.json(req.banda.cvs));
+apiBanda.get("/cejes", (req, res) => res.json(req.banda.cejes));
+apiBanda.get("/rutas", (req, res) => res.json(req.banda.rutas));
+app.use("/api/bandas/:banda", apiBanda);
+app.use("/api", apiUsuarios);
 
-// With bandas and no root panel, the root lists the bandas.
-if (!bandas.has("")) {
-  app.get("/", (req, res) => {
-    const escape = (s) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
-    const items = [...bandas.values()]
-      .map(({ nombre, titulo }) => `<li><a href="/${nombre}/">${escape(titulo)}</a></li>`)
-      .join("");
-    res.type("html").send(`<!doctype html><html lang="es"><head><meta charset="UTF-8"><title>CTC</title></head>` +
-      `<body><h1>Bandas de regulación</h1><ul>${items}</ul></body></html>`);
-  });
-}
-
+// The client, at the root.
 app.use(express.static(clientDist));
+
+// Old per-banda addresses (/<banda>/) open the client on that banda.
+app.get("/:banda{/}", (req, res, next) => {
+  if (!bandas.has(req.params.banda)) return next();
+  res.redirect(301, `/?banda=${encodeURIComponent(req.params.banda)}`);
+});
 
 const server = app.listen(port, () => {
   console.log(`🚉 Server running at http://localhost:${port}`);
-  for (const prefix of bandas.keys()) {
-    console.log(`   ${prefix || "(root)"}/ → http://localhost:${port}${prefix}/`);
+  for (const nombre of bandas.keys()) {
+    console.log(`   ${nombre} → http://localhost:${port}/?banda=${encodeURIComponent(nombre)}`);
   }
 });
 
 // ---- WebSocket Setup ----
-// One endpoint per banda (/api at the root, /<banda>/api); all share the same state.
+// A single endpoint, /api?banda=<nombre>: the client tells the banda it shows.
+// All the bandas share the same state.
 const wss = new WebSocketServer({ noServer: true });
 server.on("upgrade", (req, socket, head) => {
-  const { pathname } = new URL(req.url, "http://localhost");
-  const prefix = pathname.replace(/\/api$/, "");
-  if (prefix === pathname || !bandas.has(prefix)) {
+  const { pathname, searchParams } = new URL(req.url, "http://localhost");
+  const banda = bandas.get(searchParams.get("banda"));
+  if (pathname !== "/api" || !banda) {
     socket.destroy();
     return;
   }
   wss.handleUpgrade(req, socket, head, (ws) => {
-    ws.banda = bandas.get(prefix);
+    ws.banda = banda;
     // The session's user, or a new guest for each client.
     const u = sesiones.usuario(leerCookie(req.headers.cookie, COOKIE));
     ws.usuario = u ? { nombre: u.nombre, rol: u.rol, invitado: false }
@@ -451,6 +441,10 @@ const handleMessage = (topic, message) => {
         if (element.Tipo === 1) {
           numeradorTrenes?.onCambioEstadoSeñal(element.Id, element.SIG_IND > 1);
         }
+        if (element.Tipo === 3) {
+          // Pantalla virtual (ERTMS): PV_IND 0 = cerrada
+          numeradorTrenes?.onCambioEstadoSeñal(element.Id, element.PV_IND > 0);
+        }
         if (existingIndex >= 0) {
           datosRemota[remota][existingIndex] = element;
         } else {
@@ -488,7 +482,7 @@ mqttClient.on("message", (topic, message) => {
 });
 
 wss.on("connection", (ws) => {
-  console.log(`🖥️ WebSocket client connected: ${ws.usuario.nombre} (${ws.usuario.rol}), banda ${ws.banda.nombre ?? "(root)"}`);
+  console.log(`🖥️ WebSocket client connected: ${ws.usuario.nombre} (${ws.usuario.rol}), banda ${ws.banda.nombre}`);
   ws.send(JSON.stringify({ type: "init", message: "Connected to server" }));
   ws.send(JSON.stringify({ type: "usuario", Nombre: ws.usuario.nombre, Rol: ws.usuario.rol, Invitado: ws.usuario.invitado }));
   zonas.conectar(ws);

@@ -5,8 +5,8 @@ export default defineConfig({
   plugins: [react()],
   server: {
     proxy: {
-      // /api (root) and /<banda>/api (each banda de regulación)
-      '^(/[^/]+)?/api(/|$)': {
+      // REST API and WebSocket (/api?banda=<banda>)
+      '/api': {
         target: 'http://localhost:8080',
         changeOrigin: true,
         ws: true

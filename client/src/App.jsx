@@ -3,6 +3,7 @@ import VisorPanelView from './VisorPanelView';
 import { renderCvLineal } from './renderers/cvLineal';
 import { renderAguja } from './renderers/aguja';
 import { renderSeñal } from './renderers/señal';
+import { renderPantalla } from './renderers/pantalla';
 import { renderBloqueo } from './renderers/bloqueo';
 import { renderEstacion } from './renderers/estacion';
 import { renderIMV } from './renderers/imv';
@@ -18,25 +19,15 @@ const DEBUG_MODE = process.env.NODE_ENV === "development";
 const MAX_LOG = 500;
 let logSeq = 0;
 
-// Each banda de regulación is served under its own path (/<banda>/), and its
-// API lives below it (/<banda>/api). At the root the API is just /api.
-// "/gzcs", "/gzcs/" and "/gzcs/index.html" all belong to the banda gzcs.
-const API_BASE = `${window.location.pathname.replace(/\/([^/]*\.[^/]*)?$/, "")}/api`;
-
-// Browser tab: "CTC - <Nombre of the banda>" ("CTC" for the panel at the root).
-// Starts with the banda ID from the URL until the server gives its Nombre.
-const tituloBanda = (nombre) => { document.title = nombre ? `CTC - ${nombre}` : "CTC"; };
-tituloBanda(API_BASE.replace(/\/api$/, "").split("/").filter(Boolean).pop());
-fetch(`${API_BASE}/banda`)
-  .then((res) => res.json())
-  .then((banda) => tituloBanda(banda.Nombre))
-  .catch((err) => console.error("Error fetching banda:", err));
+// Server API: users and WebSocket at /api, each banda's data below
+// /api/bandas/<banda>.
+const API_BASE = "/api";
 
 // User options, kept per browser in localStorage.
 const OPCIONES_KEY = "visorctc.opciones";
 const OPCIONES_DEFECTO = {
   marcarRutas: true, // "Marcar rutas posibles"
-  confirmarMandos: true, // "Requerir confirmación mandos"
+  confirmarMandos: false, // "Requerir confirmación mandos"
 };
 const cargarOpciones = () => {
   try {
@@ -47,7 +38,7 @@ const cargarOpciones = () => {
 };
 
 // Mandos given in two parts (start signal + destination); the rest take one.
-const MANDOS_DOS_PARTES = new Set(["I", "R", "M", "ER"]);
+const MANDOS_DOS_PARTES = new Set(["I", "ID", "A", "A1", "A2", "R", "RA", "RA1", "RA2", "M", "MA", "MA1", "MA2", "ER", "ERA", "ERA1", "ERA2"]);
 // A command built by clicking is complete when it has all its parts: two-part
 // mandos need the destination after "MANDO DEP SEÑAL".
 const mandoCompleto = (cmd) => {
@@ -55,7 +46,10 @@ const mandoCompleto = (cmd) => {
   return !MANDOS_DOS_PARTES.has(tokens[0]) || tokens.length >= 4;
 };
 
-function App() {
+// banda: ID of the banda de regulación shown (App is remounted when it
+// changes); bandas: [{ Id, Nombre }] for the selector; onBanda(id) changes it.
+function App({ banda, bandas, onBanda }) {
+  const bandaApi = `${API_BASE}/bandas/${encodeURIComponent(banda)}`;
   // Layout elements, remote state and train numbers only drive direct SVG
   // updates (never React output), so they live in refs: incoming messages are
   // applied in place, without copying the whole map or re-rendering App.
@@ -167,7 +161,7 @@ function App() {
 
     function setupWs() {
       const wsProtocol = window.location.protocol === "https:" ? "wss" : "ws";
-      const ws = new WebSocket(`${wsProtocol}://${window.location.hostname}:${window.location.port}${API_BASE}`);
+      const ws = new WebSocket(`${wsProtocol}://${window.location.host}${API_BASE}?banda=${encodeURIComponent(banda)}`);
       wsRef.current = ws;
       ws.onopen = () => {}
       ws.onclose = () => {
@@ -264,7 +258,7 @@ function App() {
 
     // Cargar la lista de CVs para los contadores de ejes desde el servidor.
     let cancelledFetch = false;
-    fetch(`${API_BASE}/cv`)
+    fetch(`${bandaApi}/cv`)
       .then((res) => res.json())
       .then((data) => {
         if (cancelledFetch) return;
@@ -272,7 +266,7 @@ function App() {
       })
       .catch((err) => console.error("Error fetching CV list:", err));
 
-    fetch(`${API_BASE}/rutas`)
+    fetch(`${bandaApi}/rutas`)
       .then((res) => res.json())
       .then((data) => {
         if (cancelledFetch) return;
@@ -280,7 +274,7 @@ function App() {
       })
       .catch((err) => console.error("Error fetching rutas:", err));
 
-    fetch(`${API_BASE}/cejes`)
+    fetch(`${bandaApi}/cejes`)
       .then((res) => res.json())
       .then((data) => {
         if (cancelledFetch) return;
@@ -438,6 +432,8 @@ function App() {
     switch (el.Tipo) {
       case "Señal":
         return renderSeñal(el, state, isBlinking);
+      case "Pantallas":
+        return renderPantalla(el, state, isBlinking);
       case "Bloqueo":
         return renderBloqueo(el, state, isBlinking);
       case "IMV":
@@ -539,7 +535,7 @@ function App() {
     // Declared here (not inside the fetch callback) so the cleanup can see them.
     const handlers = new Map();
     const handlersc = new Map();
-    fetch(`${API_BASE}/layout.svg`)
+    fetch(`${bandaApi}/layout.svg`)
       .then(res => res.text())
       .then(svgText => {
         if (cancelled) return;
@@ -561,7 +557,7 @@ function App() {
         // Size to the current window width (x in-app zoom). Fixed pixels let
         // our own zoom enlarge it and produce internal scrollbars.
         applyLayoutSize();
-        const layerNames = ["Destino", "Señal", "Bloqueo", "Estación", "CV", "Aguja", "IMV", "FMV", "PN", "IGA"]
+        const layerNames = ["Destino", "Señal", "Bloqueo", "Estación", "CV", "Aguja", "IMV", "FMV", "PN", "IGA", "Pantallas"]
         for (const i in layerNames) {
           const layerName = layerNames[i];
           const layer = svg.querySelector(
@@ -586,8 +582,8 @@ function App() {
               if (spl.length > 1 && spl[0].length > 0) MandoPredeterminado = spl[0];
               if (spl.length > 0) Mandos = spl[spl.length-1].split(',');
             } else {
-              const mandosDefecto = ["CSP","I","B","RAL", undefined, "MA", undefined, undefined, "CPN", undefined]
-              const mandos = [["CSP","BD","ABD","AS","AAS","DEI"],["I","M","R","ID","DAI","DAB","CSEÑ","SA","ASA","BS","ABS","FAI","AFA"], ["B", "AB", "PB", "APB", "CSB", "NSB"], ["RAL", "C", "L", "ME","LD","LN","BCA","DCA"], ["LC", "BTV", "DTV"], ["MA", "AN", "AI", "MAE", "ANE", "AIA", "BIA", "DIA", "BA", "ABA"], [], [], ["CPN", "APN"], []]
+              const mandosDefecto = ["CSP","I","B","RAL", undefined, "MAG", undefined, undefined, "CPN", undefined, "CS"]
+              const mandos = [["CSP","BD","ABD","AS","AAS","DEI"],["I","M","R","ID","DAI","DAB","CSEÑ","SA","ASA","BS","ABS","FAI","AFA"], ["B", "AB", "PB", "APB", "CSB", "NSB"], ["RAL", "C", "L", "ME","LD","LN","BCA","DCA"], ["LC", "BTV", "DTV"], ["MAG", "AN", "AI", "MAE", "ANE", "AIA", "BIA", "DIA", "BA", "ABA"], [], [], ["CPN", "APN"], [], ["CS", "NPS"]]
               Mandos = mandos[i]
               MandoPredeterminado = mandosDefecto[i]
             }
@@ -718,6 +714,9 @@ function App() {
       onLogin={handleLogin}
       onLogout={handleLogout}
       apiBase={API_BASE}
+      bandas={bandas}
+      banda={banda}
+      onBanda={onBanda}
       opciones={opciones}
       setOpcion={setOpcion}
     />

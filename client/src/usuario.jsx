@@ -219,7 +219,7 @@ function GestionOperadores({ apiBase, onVolver }) {
 
 // usuario: { Nombre, Rol, Invitado } or null while disconnected.
 // onLogin(nombre, password) -> error text or null; onLogout().
-// apiBase: base URL of the server API of this banda.
+// apiBase: base URL of the server API.
 export default function MenuUsuario({ usuario, onLogin, onLogout, apiBase }) {
   // null (closed) | "menu" | "login" | "password" | "operadores"
   const [vista, setVista] = useState(null);

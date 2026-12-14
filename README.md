@@ -56,7 +56,7 @@ Para usar un fichero de configuración distinto de `config/ctc.json`, se le pasa
 npm run dev -- config/mi_ctc.json
 ```
 
-Con bandas de regulación, cada banda está en `http://localhost:5173/<nombre>/`.
+Con bandas de regulación, la banda que se muestra se elige con el selector de la barra superior, a la derecha del botón de usuario.
 
 ## Generación de la versión de producción
 
@@ -84,8 +84,8 @@ node server.js config/mi_ctc.json
 | Campo | Descripción | Valor por defecto (si falta) |
 | --- | --- | --- |
 | `MQTT.Host` | URL del broker MQTT al que conectarse, con el protocolo incluido. | `mqtt://localhost:1883` |
-| `Layout` | Ruta del SVG del panel videográfico servido en la raíz (`/`). Se recarga automáticamente cuando cambia en disco. | `config/layout.svg` si no hay `Bandas`; si las hay, no se sirve panel en la raíz |
-| `Bandas` | Bandas de regulación. Cada clave es el nombre de la banda (letras, dígitos, `-` o `_`; no `api` ni `assets`) y su valor indica el SVG de la banda en `Layout`, su nombre visible en `Nombre` (pestaña del navegador `CTC - <Nombre>` y lista de bandas; por defecto, la clave) y, en `Dependencias`, los IDs de las dependencias (estaciones) que regula. Cada banda se sirve en `/<nombre>/`. | Sin bandas |
+| `Layout` | Ruta del SVG del panel videográfico de la banda `principal` (nombre visible *Principal*), que regula todas las dependencias. Se recarga automáticamente cuando cambia en disco. | `config/layout.svg` si no hay `Bandas`; si las hay, no hay banda `principal` |
+| `Bandas` | Bandas de regulación. Cada clave es el nombre de la banda (letras, dígitos, `-` o `_`; no `api` ni `assets`, ni `principal` si hay `Layout`) y su valor indica el SVG de la banda en `Layout`, su nombre visible en `Nombre` (pestaña del navegador `CTC - <Nombre>` y selector de bandas; por defecto, la clave) y, en `Dependencias`, los IDs de las dependencias (estaciones) que regula. | Sin bandas |
 | `Zonas` | Zonas de control que se asignan a los operadores (ver más abajo). | Sin zonas: cualquier puesto puede mandar sobre todo |
 | `Usuarios` | Ruta del fichero de usuarios (ver *Usuarios y roles*). | `usuarios.txt` en la carpeta del fichero de configuración |
 | `RolInvitado` | Rol de los usuarios invitados: `Espectador`, `Operador` o `Supervisor`. | `Espectador` |
@@ -130,9 +130,11 @@ Para dividir el CTC en varias bandas de regulación, cada una con su propio pane
 }
 ```
 
-Cada banda tiene su cliente en `http://<servidor>:8080/<nombre>/`, y su API (SVG, listas de CVs, contadores de ejes y rutas, WebSocket) en `/<nombre>/api`. La raíz muestra la lista de bandas.
+El cliente se sirve en la raíz (`http://<servidor>:8080/`) y la banda mostrada se elige con el selector de la barra superior, a la derecha del botón de usuario (si solo hay una banda, no aparece). La banda elegida queda en la dirección (`/?banda=<nombre>`, para guardarla como marcador) y el navegador la recuerda para la próxima vez. Las direcciones antiguas `/<nombre>/` redirigen a `/?banda=<nombre>`.
 
-Cada banda muestra solo los CVs y contadores de ejes de sus `Dependencias`: un contador de ejes aparece si lo usa algún CV de esas dependencias. Una banda sin `Dependencias` (o el panel de la raíz) muestra los de todas. Si una dependencia de la lista no aparece en ningún fichero de `ENCEs`, se avisa al arrancar. Todas las bandas comparten la conexión MQTT, el estado de las remotas y el numerador de trenes.
+La API de cada banda (SVG, listas de CVs, contadores de ejes y rutas) está en `/api/bandas/<nombre>/`, y la lista de bandas en `/api/bandas`. El WebSocket es `/api?banda=<nombre>`.
+
+Cada banda muestra solo los CVs y contadores de ejes de sus `Dependencias`: un contador de ejes aparece si lo usa algún CV de esas dependencias. Una banda sin `Dependencias` (o la banda `principal`) muestra los de todas. Si una dependencia de la lista no aparece en ningún fichero de `ENCEs`, se avisa al arrancar. Todas las bandas comparten la conexión MQTT, el estado de las remotas y el numerador de trenes.
 
 ### Zonas de control
 

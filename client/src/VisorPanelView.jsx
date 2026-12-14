@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useState, useRef } from "react";
 import ContadoresEjes from "./cejes";
 import IndicadoresZonas from "./zonas";
 import MenuUsuario from "./usuario";
+import { SelectorBanda } from "./bandas";
 
 // Visualización de mandos especiales (se colorean en rojo en el menú contextual).
 const MANDOS_ESPECIALES = {
@@ -206,6 +207,10 @@ export default function VisorPanelView(
     onLogin,
     onLogout,
     apiBase,
+    // banda de regulación mostrada y selector
+    bandas,
+    banda,
+    onBanda,
     // opciones de usuario
     opciones,
     setOpcion,
@@ -317,7 +322,7 @@ export default function VisorPanelView(
           userSelect: "none",
         }}
       >
-        {/* Cuadraditos de estado + fecha/hora (izquierda) y, a su derecha, el usuario */}
+        {/* Cuadraditos de estado + fecha/hora (izquierda) y, a su derecha, el usuario y la banda */}
         <div style={{ flex: "1 1 0", display: "flex", justifyContent: "flex-start", alignItems: "center", gap: 12 }}>
           <div>
             <Clock />
@@ -337,6 +342,7 @@ export default function VisorPanelView(
             </div>
           </div>
           <MenuUsuario usuario={usuario} onLogin={onLogin} onLogout={onLogout} apiBase={apiBase} />
+          <SelectorBanda bandas={bandas} banda={banda} onBanda={onBanda} />
         </div>
 
         {/* Indicadores de control de zonas (centro) */}

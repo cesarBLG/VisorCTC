@@ -39,6 +39,15 @@ function replaceUseWithGroups(svgData) {
   // Find all <use> elements
   const useElements = select("//svg:use", doc);
 
+  // Index symbols by id once: an XPath lookup per <use> rescans the whole
+  // document and made large layouts take seconds to load.
+  const symbols = new Map();
+  const symList = doc.getElementsByTagNameNS("http://www.w3.org/2000/svg", "symbol");
+  for (let i = 0; i < symList.length; i++) {
+    const id = symList[i].getAttribute("id");
+    if (id && !symbols.has(id)) symbols.set(id, symList[i]);
+  }
+
   useElements.forEach(useEl => {
     const href =
       useEl.getAttribute("xlink:href") ||
@@ -49,14 +58,8 @@ function replaceUseWithGroups(svgData) {
     const symbolId = href.replace(/^#/, "");
 
     // Find corresponding <symbol>
-    const symbolEls = select(
-      `//svg:symbol[@id='${symbolId}']`,
-      doc
-    );
-
-    if (!symbolEls.length) return;
-
-    const symbolEl = symbolEls[0];
+    const symbolEl = symbols.get(symbolId);
+    if (!symbolEl) return;
 
     // Deep copy symbol
     const symbolCopy = symbolEl.cloneNode(true);

@@ -147,30 +147,85 @@ class numerador {
             cv.Cola.push({Id: idTren});
             return;
         }
+        if (cv.Trenes.length === 1 && cv.Trenes[0].Id === idTren) return;
         this.borrarTrenManual(idTren);
-        for (const tren of cv.Trenes) {
-            const tren2 = this.trenes[tren.Id];
+        const idsAntiguos = new Set(cv.Trenes.map(t => t.Id));
+        // Los trenes del CV pasan a ser uno solo: renombrarlos en todos los CVs consecutivos que ocupan
+        const cvsRenombrados = this.cvsConsecutivosTren(idCV, idsAntiguos);
+        // Anular las reservas de los trenes sustituidos
+        for (const idAntiguo of idsAntiguos) {
+            const tren2 = this.trenes[idAntiguo];
             if (!tren2) continue;
             for (const idSeccion of tren2.Reserva) {
                 const sec = this.secciones[idSeccion];
                 if (!sec) continue;
-                if (sec.TrenReservado && sec.TrenReservado.Id === tren.Id) {
+                if (sec.TrenReservado && sec.TrenReservado.Id === idAntiguo) {
                     sec.TrenReservado = undefined;
                 }
             }
             tren2.Reserva = [];
         }
-        cv.Trenes = [{Id: idTren}];
-        this.trenes[idTren] = {Ocupado: [idCV], Reserva: []};
-        let changed = new Set(cv.Secciones);
-        for (const lado of ["Impar", "Par"]) {
-            for (const sig of cv.Conexiones[lado]) {
-                const sec = this.secciones[sig.Id];
-                if (!sec) continue;
-                changed = new Set([...changed, ...this.onCambioReservaSeccion(sig.Id)]);
+        let changed = new Set();
+        for (const idCV2 of cvsRenombrados) {
+            const cv2 = this.cvs[idCV2];
+            if (idCV2 === idCV) {
+                cv2.Trenes = [{Id: idTren}];
+            } else {
+                let renombrado = false;
+                cv2.Trenes = cv2.Trenes.filter(tren => {
+                    if (!idsAntiguos.has(tren.Id)) return true;
+                    // Si había varios trenes antiguos en el CV, dejar uno solo con el nuevo número
+                    if (renombrado) return false;
+                    tren.Id = idTren;
+                    renombrado = true;
+                    return true;
+                });
+            }
+            for (const idSec of cv2.Secciones) changed.add(idSec);
+        }
+        for (const idAntiguo of idsAntiguos) {
+            const tren2 = this.trenes[idAntiguo];
+            if (!tren2) continue;
+            tren2.Ocupado = tren2.Ocupado.filter(s => !cvsRenombrados.includes(s));
+            if (tren2.Ocupado.length === 0) this.trenes[idAntiguo] = undefined;
+        }
+        this.trenes[idTren] = {Ocupado: [...cvsRenombrados], Reserva: []};
+        for (const idCV2 of cvsRenombrados) {
+            const cv2 = this.cvs[idCV2];
+            for (const lado of ["Impar", "Par"]) {
+                for (const sig of cv2.Conexiones[lado]) {
+                    const sec = this.secciones[sig.Id];
+                    if (!sec) continue;
+                    changed = new Set([...changed, ...this.onCambioReservaSeccion(sig.Id)]);
+                }
             }
         }
         this.send(changed);
+    }
+    // Devuelve el CV indicado y todos los CVs consecutivos a él que contienen alguno de los trenes
+    cvsConsecutivosTren(idCV, idsTrenes) {
+        const visitados = new Set([idCV]);
+        const pendientes = [idCV];
+        while (pendientes.length > 0) {
+            const cv = this.cvs[pendientes.pop()];
+            if (!cv) continue;
+            for (const lado of ["Impar", "Par"]) {
+                for (const conex of cv.Conexiones[lado]) {
+                    if (visitados.has(conex.IdCV)) continue;
+                    const cv2 = this.cvs[conex.IdCV];
+                    if (!cv2 || !cv2.Trenes.some(t => idsTrenes.has(t.Id))) continue;
+                    // Comprobar que la sección de conexión está ocupada y que desde ella se llega al CV actual
+                    const sec2 = this.secciones[conex.Id];
+                    if (!sec2 || sec2.Estado !== "Ocupado") continue;
+                    const lado2 = conex.InvertirParidad ? oppLado(lado) : lado;
+                    const vuelta = this.siguienteSeccion(conex.Id, oppLado(lado2), false);
+                    if (!vuelta || !this.isSameSection(vuelta.Id, conex.IdPropio)) continue;
+                    visitados.add(conex.IdCV);
+                    pendientes.push(conex.IdCV);
+                }
+            }
+        }
+        return [...visitados];
     }
     borrarTrenManual(idTren) {
         const tren = this.trenes[idTren];
@@ -421,10 +476,10 @@ class numerador {
                 }
             }
 
-            if (!tren || varios || maxPrioridad < 0)
-            {
-                if (cv.Cola && cv.Cola.length > 0) tren = cv.Cola.shift();
-                else tren = {Id: this.idDesconocido()}
+            if (cv.Cola && cv.Cola.length > 0) {
+                tren = cv.Cola.shift();
+            } else if (!tren || varios || maxPrioridad < 0) {
+                tren = {Id: this.idDesconocido()}
             }
 
             if (tren.Sentido === "Par") cv.Trenes.unshift(tren);
