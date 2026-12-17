@@ -239,11 +239,34 @@ export default function VisorPanelView(
   // Mirrors zoomRef for the percentage label.
   const [zoomPct, setZoomPct] = useState(() => Math.round(zoomRef.current * 100));
 
-  const changeZoom = (delta) => {
+  // anchor: optional {x, y} in client coordinates that must stay fixed on
+  // screen while zooming (e.g. the mouse position for Ctrl+wheel).
+  const changeZoom = (delta, anchor) => {
     const next = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, +(zoomRef.current + delta).toFixed(2)));
+    if (next === zoomRef.current) return;
+
+    const layout = layoutRef.current;
+    const scroller = panelScrollRef.current;
+    let fx, fy;
+    if (anchor && layout && scroller) {
+      // Fraction of the layout that is under the anchor before resizing.
+      const r = layout.getBoundingClientRect();
+      if (r.width > 0 && r.height > 0) {
+        fx = (anchor.x - r.left) / r.width;
+        fy = (anchor.y - r.top) / r.height;
+      }
+    }
+
     zoomRef.current = next;
     setZoomPct(Math.round(next * 100));
     applyLayoutSize();
+
+    if (fx !== undefined) {
+      // Scroll so that the same layout point ends up under the anchor again.
+      const r = layout.getBoundingClientRect();
+      scroller.scrollLeft += r.left + fx * r.width - anchor.x;
+      scroller.scrollTop += r.top + fy * r.height - anchor.y;
+    }
   };
 
   const resetZoom = () => {
@@ -279,7 +302,7 @@ export default function VisorPanelView(
       // Ctrl/Cmd + wheel -> zoom the layout in/out
       if (e.ctrlKey || e.metaKey) {
         e.preventDefault();
-        changeZoom(Math.sign(e.deltaY) < 0 ? ZOOM_STEP : -ZOOM_STEP);
+        changeZoom(Math.sign(e.deltaY) < 0 ? ZOOM_STEP : -ZOOM_STEP, { x: e.clientX, y: e.clientY });
         return;
       }
       // Shift + wheel -> vertical scroll over the panel

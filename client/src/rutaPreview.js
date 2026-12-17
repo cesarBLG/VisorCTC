@@ -1,6 +1,7 @@
 // Route preview: while a route mando is half typed ("I|R|M DEP SEÑAL"), the
 // possible destinations get a frame, and hovering one paints its route.
 import { q } from './renderers/q';
+import { VIAS_CRUZAMIENTO } from './renderers/cruzamiento';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
@@ -89,6 +90,22 @@ function pintarAguja(comp, rama, color) {
   }
 }
 
+function pintarPieza(t, color) {
+  if (!t) return;
+  t.style.fill = color;
+  t.style.stroke = color;
+  t.style.visibility = 'visible';
+}
+
+// The centre and the track the route crosses (an unknown track: the centre only).
+function pintarCruzamiento(comp, rama, color) {
+  pintarPieza(q(comp, 't5'), color);
+  const via = VIAS_CRUZAMIENTO[rama];
+  if (!via) return;
+  for (const label of via.chapas) pintarPieza(q(comp, label), color);
+  for (const label of via.tramos) pintarTramo(q(comp, label), color);
+}
+
 // Paints the sections of a route over the normal state colours. Called after
 // every render while a destination is hovered; the next normal render
 // restores the real colours.
@@ -97,6 +114,11 @@ export function pintarRuta(elements, ruta, color) {
     const agujas = elements[`${sec.Id},Aguja`];
     if (agujas?.length) {
       for (const el of agujas) pintarAguja(el.Componente, sec.Rama, color);
+      continue;
+    }
+    const cruces = elements[`${sec.Id},Cruzamientos`];
+    if (cruces?.length) {
+      for (const el of cruces) pintarCruzamiento(el.Componente, sec.Rama, color);
       continue;
     }
     const cvs = elements[`${sec.Id},CV`] ?? elements[`${sec.CV},CV`] ?? [];

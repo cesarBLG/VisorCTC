@@ -74,7 +74,8 @@ export default function calcularRutas(topologyJsons) {
 }
 
 // Sections from the start signal to SecciónFin (both included), each as
-// { Id, CV, Tipo } plus, for agujas, Rama: 0 normal / 1 invertida.
+// { Id, CV, Tipo } plus, for agujas, Rama: 0 normal / 1 invertida, and for
+// cruzamientos, Rama: the track crossed (0 / 1, as in its Conexiones).
 function recorrido(secciones, dep, señal, ruta) {
   const posiciones = {};
   for (const [id, pos] of Object.entries(ruta.PosiciónAparatos ?? {})) {
@@ -104,6 +105,9 @@ function recorrido(secciones, dep, señal, ruta) {
     if (sec.Tipo === "Aguja") {
       // Talón side: the output pin when entering by the punta, else the input pin.
       item.Rama = dir === sec.Lado ? pinOut : pinIn;
+    } else if (sec.Tipo === "Cruzamiento") {
+      // The track crossed: the same pin on both sides.
+      item.Rama = pinOut;
     }
     result.push(item);
     if (id === fin) break;
