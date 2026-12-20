@@ -80,7 +80,7 @@ function App({ banda, bandas, onBanda }) {
   // Dependencia -> true while its interlocking data is valid (DEP_DAT = 1).
   const [depComunicacion, setDepComunicacion] = useState({});
   const depComunicacionRef = useRef({});
-  // Routes by "Tipo,DEP:SEÑAL" (from the ENCE configs), for the route preview.
+  // Routes by "MANDO,DEP:SEÑAL" (from the ENCE configs), for the route preview.
   const [rutas, setRutas] = useState({});
   // Bumped when the layout SVG has been loaded and its elements indexed.
   const [layoutVersion, setLayoutVersion] = useState(0);
@@ -640,13 +640,13 @@ function App({ banda, bandas, onBanda }) {
   }, []);
 
   // --- ROUTE PREVIEW ---
-  // With a half-typed route mando ("I|R|M DEP SEÑAL"), frame every possible
-  // destination of that route type; hovering one paints its route sections.
+  // With a half-typed route mando ("MANDO DEP SEÑAL"), frame every possible
+  // destination of that mando (I, A1, ERA, RA2, M...); hovering one paints its route sections.
   useEffect(() => {
     if (!opciones.marcarRutas) return;
     const pendiente = parseRutaPendiente(cmdText);
     if (!pendiente) return;
-    const lista = rutas[`${pendiente.tipo},${pendiente.inicio}`];
+    const lista = rutas[`${pendiente.mando},${pendiente.inicio}`];
     if (!lista?.length) return;
 
     const limpiar = [];

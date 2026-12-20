@@ -1,33 +1,31 @@
-// Route preview: while a route mando is half typed ("I|R|M DEP SEÑAL"), the
+// Route preview: while a route mando is half typed ("MANDO DEP SEÑAL"), the
 // possible destinations get a frame, and hovering one paints its route.
 import { q } from './renderers/q';
 import { VIAS_CRUZAMIENTO } from './renderers/cruzamiento';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
-// Mando -> route Tipo (ENCE config) and preview colour.
-const MANDOS_RUTA = {
-  I: { tipo: 'Itinerario', color: '#0f0' },
-  R: { tipo: 'Rebase', color: '#0f0' },
-  M: { tipo: 'Maniobra', color: '#00f' },
-};
+// Route mandos (as the interlocking names them, see rutas.js) and their
+// preview colour: maniobras blue, itinerarios and rebases green.
+const MANDO_RUTA = /^(I|A\d?|ER(A\d?)?|[RM](A\d?)?)$/;
+const colorMando = (mando) => (mando[0] === 'M' ? '#00f' : '#0f0');
 
-// { tipo, color, inicio: "DEP:SEÑAL" } when the command is exactly a route
-// mando and its start signal, otherwise null.
+// { mando, color, inicio: "DEP:SEÑAL" } when the command is exactly a route
+// mando and its start signal, otherwise null. ("MA DEP X" is also the aguja
+// mando: X is then no route start, so nothing is found for it.)
 export function parseRutaPendiente(cmdText) {
   const tokens = String(cmdText ?? '').trim().split(/\s+/);
-  if (tokens.length !== 3) return null;
-  const mando = MANDOS_RUTA[tokens[0]];
-  if (!mando) return null;
-  return { ...mando, inicio: `${tokens[1]}:${tokens[2]}` };
+  if (tokens.length !== 3 || !MANDO_RUTA.test(tokens[0])) return null;
+  return { mando: tokens[0], color: colorMando(tokens[0]), inicio: `${tokens[1]}:${tokens[2]}` };
 }
 
-// "Tipo,DEP:SEÑAL" -> routes, keeping the first route to each destination
-// (the mando cannot tell alternative routes to the same destination apart).
+// "MANDO,DEP:SEÑAL" -> routes, keeping the first route to each destination
+// (two routes with the same mando, start and destination cannot be told apart).
 export function indexarRutas(rutas) {
   const index = {};
   for (const ruta of rutas) {
-    const key = `${ruta.Tipo},${ruta.Inicio}`;
+    if (!ruta.Mando) continue;
+    const key = `${ruta.Mando},${ruta.Inicio}`;
     const list = (index[key] ??= []);
     if (!list.some((r) => r.Destino === ruta.Destino)) list.push(ruta);
   }

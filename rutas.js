@@ -13,6 +13,20 @@ const oppLado = (lado) => (lado === "Impar" ? "Par" : lado === "Par" ? "Impar" :
 const normalizeId = (id, dep) => (String(id).includes(":") ? String(id) : `${dep}:${id}`);
 const conexionId = (c, dep) => normalizeId(typeof c === "string" ? c : c.Id, dep);
 
+// Mando that sets up a route, as the interlocking names it (ruta::get_id_tipo):
+// I / ER (ERTMS) / R / M, plus "A" for an alternative route and its number
+// when > 0: A, A1, A2 (itinerarios), ERA, ERA1, ERA2, RA, RA1, RA2, MA, MA1, MA2.
+function mandoRuta(ruta) {
+  const alternativo = ruta.Alternativo ?? null;
+  let mando;
+  if (ruta.Tipo === "Itinerario") mando = ruta.ERTMS ? "ER" : (alternativo === null ? "I" : "");
+  else if (ruta.Tipo === "Maniobra") mando = "M";
+  else if (ruta.Tipo === "Rebase") mando = "R";
+  else return null;
+  if (alternativo !== null) mando += alternativo > 0 ? `A${alternativo}` : "A";
+  return mando;
+}
+
 // Max sections per route: guards against loops in a malformed topology.
 const MAX_SECCIONES = 200;
 
@@ -62,6 +76,7 @@ export default function calcularRutas(topologyJsons) {
         const destino = dependencia.DestinosRuta?.[ruta.Destino];
         rutas.push({
           Tipo: ruta.Tipo,
+          Mando: mandoRuta(ruta),
           Inicio: normalizeId(ruta.Inicio, dep),
           Destino: normalizeId(ruta.Destino, dep),
           TipoDestino: destino?.Tipo ?? null,
