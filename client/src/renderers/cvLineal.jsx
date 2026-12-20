@@ -13,8 +13,27 @@ export const renderCvLineal = (el, state, numerador, isBlinking) => {
   q(comp, 'track').style.fill = isBlinking || (est.CV_DAT ?? 0) == 1 ? color : 'transparent';
   q(comp, 'track').style.stroke = isBlinking || (est.CV_DAT ?? 0) == 1 ? color : 'transparent';
   q(comp, 'track').style.strokeWidth = 0.2;
-  q(comp, 'bar_up').style.visibility = ((est.CV_CEJES_PREN ?? 0) == 1 && isBlinking) ? 'visible' : 'hidden';
-  q(comp, 'bar_down').style.visibility = ((est.CV_CEJES_PREN ?? 0) == 1 && isBlinking) ? 'visible' : 'hidden';
+  if (est.CV_DES ?? 0) {
+    const desColor = est.CV_DES === 2 ? '#00f' : '#0f0';
+    for (const id of ['bar_up', 'bar_down']) {
+      const bar = q(comp, id);
+      bar.style.visibility = 'visible';
+      bar.style.fill = desColor;
+      bar.style.stroke = desColor;
+      bar.style.strokeWidth = 2.5;
+    }
+  } else if (est.CV_CEJES_PREN === 1) {
+    for (const id of ['bar_up', 'bar_down']) {
+      const bar = q(comp, id);
+      bar.style.visibility = isBlinking ? 'visible' : 'hidden';
+      bar.style.fill = '#ff0';
+      bar.style.stroke = 'none';
+    }
+  } else {
+    for (const id of ['bar_up', 'bar_down']) {
+      q(comp, id).style.visibility = 'hidden';
+    }
+  }
   q(comp, 'me_up').style.visibility = (est.CV_ME ?? 0) == 1 ? 'visible' : 'hidden';
   q(comp, 'me_down').style.visibility = (est.CV_ME ?? 0) == 1 ? 'visible' : 'hidden';
   const nom = q(comp, 'nombre');

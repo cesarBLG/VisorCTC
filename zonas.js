@@ -256,12 +256,22 @@ export default class Zonas {
     return false;
   }
 
+  // Zonas of the banda, ordered as the banda lists its dependencias: a zona
+  // goes where the first dependencia it touches is listed. Ties, and a banda
+  // with every dependencia, keep the configuration order.
+  zonasDeBanda(banda) {
+    const zonas = [...this.zonas.values()].filter((zona) => this.enBanda(zona, banda));
+    if (!banda?.dependencias) return zonas;
+    const posicion = new Map([...banda.dependencias].map((dep, i) => [dep, i]));
+    const primera = (zona) => Math.min(...[...zona.todas].map((dep) => posicion.get(dep) ?? Infinity));
+    return zonas.map((zona) => [primera(zona), zona]).sort((a, b) => a[0] - b[0]).map(([, zona]) => zona);
+  }
+
   // Zonas of the client's banda, as seen by that client. clientes: the
   // connected clients.
   mensajePara(client, clientes = []) {
     const zonas = [];
-    for (const zona of this.zonas.values()) {
-      if (!this.enBanda(zona, client.banda)) continue;
+    for (const zona of this.zonasDeBanda(client.banda)) {
       const propia = this.controla(client, zona);
       const tomar = this.puedeTomar(client, zona);
       zonas.push({
