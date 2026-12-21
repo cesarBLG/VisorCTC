@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { useCompacto, useTactil } from "./dispositivo";
 
 // Botón de usuario (barra superior): muestra el usuario y su rol, y abre un
 // menú para cambiar de usuario, cambiar la contraseña, cerrar la sesión y,
@@ -223,6 +224,8 @@ function GestionOperadores({ apiBase, onVolver }) {
 export default function MenuUsuario({ usuario, onLogin, onLogout, apiBase }) {
   // null (closed) | "menu" | "login" | "password" | "operadores"
   const [vista, setVista] = useState(null);
+  const compacto = useCompacto();
+  const tactil = useTactil();
   const ref = useRef(null);
   useEffect(() => {
     if (!vista) return;
@@ -230,10 +233,10 @@ export default function MenuUsuario({ usuario, onLogin, onLogout, apiBase }) {
       if (ref.current && !ref.current.contains(e.target)) setVista(null);
     };
     const onKey = (e) => { if (e.key === "Escape") setVista(null); };
-    document.addEventListener("mousedown", handler);
+    document.addEventListener("pointerdown", handler);
     window.addEventListener("keydown", onKey);
     return () => {
-      document.removeEventListener("mousedown", handler);
+      document.removeEventListener("pointerdown", handler);
       window.removeEventListener("keydown", onKey);
     };
   }, [vista]);
@@ -248,15 +251,22 @@ export default function MenuUsuario({ usuario, onLogin, onLogout, apiBase }) {
   ].filter(Boolean);
 
   return (
-    <div ref={ref} style={{ position: "relative" }}>
-      <button onClick={() => setVista((v) => (v ? null : "menu"))} title="Usuario" style={botonStyle}>
+    // Compact: the button shrinks, and the menu hangs from the whole top bar.
+    <div ref={ref} style={compacto ? { flex: "0 1 auto", minWidth: 48 } : { position: "relative" }}>
+      <button
+        onClick={() => setVista((v) => (v ? null : "menu"))}
+        title="Usuario"
+        style={compacto
+          ? { ...botonStyle, display: "block", maxWidth: "100%", overflow: "hidden", textOverflow: "ellipsis", padding: "8px 10px" }
+          : botonStyle}
+      >
         {usuario ? `${usuario.Nombre} · ${usuario.Rol}` : "Sin conexión"}
       </button>
       {vista && (
         <div
           style={{
             position: "absolute",
-            left: 0,
+            left: compacto ? 8 : 0,
             top: "calc(100% + 4px)",
             zIndex: 200,
             background: "#222",
@@ -265,13 +275,14 @@ export default function MenuUsuario({ usuario, onLogin, onLogout, apiBase }) {
             padding: vista === "menu" ? 4 : 10,
             width: vista === "menu" ? undefined : 220,
             minWidth: 160,
-            fontSize: 13,
+            fontSize: tactil ? 16 : 13,
+            ...(compacto && { maxHeight: "calc(100dvh - 120px)", overflowY: "auto" }),
           }}
         >
           {vista === "menu" && opciones.map(([id, texto]) => (
             <div
               key={id}
-              style={itemStyle}
+              style={tactil ? { ...itemStyle, padding: "10px 12px" } : itemStyle}
               onMouseEnter={resaltar}
               onMouseLeave={quitarResalte}
               onClick={() => {

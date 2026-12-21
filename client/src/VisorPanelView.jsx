@@ -3,6 +3,8 @@ import ContadoresEjes from "./cejes";
 import IndicadoresZonas from "./zonas";
 import MenuUsuario from "./usuario";
 import { SelectorBanda } from "./bandas";
+import { ajustarAlto, useApaisado, useCompacto, useTactil } from "./dispositivo";
+import { instalarGestos } from "./gestos";
 
 // Visualización de mandos especiales (se colorean en rojo en el menú contextual).
 const MANDOS_ESPECIALES = {
@@ -93,10 +95,12 @@ const zoomBtnStyle = {
   fontSize: 14,
   lineHeight: 1.3,
 };
+const zoomBtnCompacto = { ...zoomBtnStyle, padding: "8px 10px" };
 
 // Date/time indicator. Kept in its own component so the 500 ms tick only
 // re-renders this text, not the whole panel (log, menus, buttons...).
-function Clock() {
+// Compact: only the time, as wide as the status squares.
+function Clock({ compacto }) {
   const [now, setNow] = useState(() => new Date());
   useEffect(() => {
     const t = setInterval(() => setNow(new Date()), 500);
@@ -104,7 +108,48 @@ function Clock() {
   }, []);
   return (
     <div style={{ fontSize: 11, fontFamily: "monospace", whiteSpace: "nowrap" }}>
-      {now.toLocaleTimeString("es-ES", { hour12: false })} {now.toLocaleDateString("es-ES")}
+      {now.toLocaleTimeString("es-ES", { hour12: false })}{!compacto && ` ${now.toLocaleDateString("es-ES")}`}
+    </div>
+  );
+}
+
+// Log lines that tell that something was not done (see rechazar in server.js),
+// shown in red.
+const RECHAZO = /rechaz|no permitid|no se puede/i;
+const DURACION_AVISO = 3000; // ms
+
+// Strip at the bottom of the layout while the command bar is hidden: the
+// command being built and, for a few seconds, the last log message. Tapping it
+// brings the bar in.
+function TiraMandos({ mando, aviso, onAbrir }) {
+  if (!mando && !aviso) return null;
+  return (
+    <div
+      onClick={onAbrir}
+      style={{
+        position: "absolute",
+        left: 0,
+        right: 0,
+        bottom: 0,
+        zIndex: 50,
+        display: "flex",
+        alignItems: "stretch",
+        color: "#fff",
+        fontSize: 14,
+        cursor: "pointer",
+        userSelect: "none",
+      }}
+    >
+      {mando && (
+        <div style={{ flex: aviso ? "0 0 auto" : "1 1 0", padding: "6px 12px", background: "rgba(68,68,68,0.95)", fontFamily: "monospace", whiteSpace: "nowrap" }}>
+          ▴ {mando}
+        </div>
+      )}
+      {aviso && (
+        <div style={{ flex: "1 1 0", minWidth: 0, padding: "6px 12px", background: RECHAZO.test(aviso) ? "rgba(150,30,30,0.95)" : "rgba(34,34,34,0.95)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+          {aviso}
+        </div>
+      )}
     </div>
   );
 }
@@ -115,7 +160,9 @@ const OPCIONES = [
   ["confirmarMandos", "Requerir confirmación mandos"],
 ];
 
-function MenuOpciones({ opciones, setOpcion }) {
+// children: more controls shown below the options (compact: the zoom).
+function MenuOpciones({ opciones, setOpcion, children }) {
+  const compacto = useCompacto();
   const [abierto, setAbierto] = useState(false);
   const ref = useRef(null);
   // Close when clicking anywhere outside the menu.
@@ -124,12 +171,12 @@ function MenuOpciones({ opciones, setOpcion }) {
     const handler = (e) => {
       if (ref.current && !ref.current.contains(e.target)) setAbierto(false);
     };
-    document.addEventListener("mousedown", handler);
-    return () => document.removeEventListener("mousedown", handler);
+    document.addEventListener("pointerdown", handler);
+    return () => document.removeEventListener("pointerdown", handler);
   }, [abierto]);
   return (
     <div ref={ref} style={{ position: "relative" }}>
-      <button onClick={() => setAbierto((a) => !a)} title="Opciones" style={zoomBtnStyle}>
+      <button onClick={() => setAbierto((a) => !a)} title="Opciones" style={compacto ? zoomBtnCompacto : zoomBtnStyle}>
         Opciones
       </button>
       {abierto && (
@@ -144,11 +191,11 @@ function MenuOpciones({ opciones, setOpcion }) {
             borderRadius: 6,
             padding: "6px 10px",
             whiteSpace: "nowrap",
-            fontSize: 13,
+            fontSize: compacto ? 15 : 13,
           }}
         >
           {OPCIONES.map(([clave, texto]) => (
-            <label key={clave} style={{ display: "flex", alignItems: "center", gap: 6, padding: "3px 0", cursor: "pointer" }}>
+            <label key={clave} style={{ display: "flex", alignItems: "center", gap: 6, padding: compacto ? "9px 0" : "3px 0", cursor: "pointer" }}>
               <input
                 type="checkbox"
                 checked={!!opciones[clave]}
@@ -157,6 +204,7 @@ function MenuOpciones({ opciones, setOpcion }) {
               {texto}
             </label>
           ))}
+          {children}
         </div>
       )}
     </div>
@@ -172,6 +220,7 @@ export default function VisorPanelView(
     // comportamiento del panel
     onPanelContextMenu,
     applyLayoutSize,
+    anchoBase,
     // modal "numerar tren"
     numeraTrenCv,
     numeraTren,
@@ -217,6 +266,33 @@ export default function VisorPanelView(
   }
 ) {
   const panelScrollRef = useRef(null);
+  const compacto = useCompacto();
+  const apaisado = useApaisado();
+  const tactil = useTactil();
+  // Compact: the log is a single line, the latest one, until it is tapped.
+  const [logAbierto, setLogAbierto] = useState(false);
+  // Phone held sideways: the command bar would take half of the height, so it
+  // stays below the screen until one scrolls down to it...
+  const barraOculta = apaisado && tactil;
+  const visorRef = useRef(null);
+  const [barraVisible, setBarraVisible] = useState(false);
+  const mostrarBarra = () => {
+    const el = visorRef.current;
+    el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
+  };
+  // ...or until there is something to confirm or cancel (ME / BL).
+  useEffect(() => {
+    if (barraOculta && mePendiente !== "") mostrarBarra();
+  }, [barraOculta, mePendiente]);
+  // Last log message, for the strip shown instead of the bar.
+  const [aviso, setAviso] = useState(null);
+  const ultimoMensaje = log[0];
+  useEffect(() => {
+    if (!ultimoMensaje) return;
+    setAviso(ultimoMensaje.text);
+    const t = setTimeout(() => setAviso(null), DURACION_AVISO);
+    return () => clearTimeout(t);
+  }, [ultimoMensaje]);
 
   // Menú contextual: tras renderizar se mide su tamaño real y se recoloca para
   // que quede siempre dentro de la ventana (si es más alto, hace scroll).
@@ -239,41 +315,70 @@ export default function VisorPanelView(
   // Mirrors zoomRef for the percentage label.
   const [zoomPct, setZoomPct] = useState(() => Math.round(zoomRef.current * 100));
 
+  // Point of the layout (as fractions of its size) that is at {x, y}, in client
+  // coordinates; null if there is no layout yet.
+  const puntoLayout = ({ x, y }) => {
+    const r = layoutRef.current?.getBoundingClientRect();
+    if (!r || !(r.width > 0 && r.height > 0)) return null;
+    return { fx: (x - r.left) / r.width, fy: (y - r.top) / r.height };
+  };
+  // Scrolls so that a point of the layout ends up at {x, y}.
+  const llevarPunto = (punto, { x, y }) => {
+    const scroller = panelScrollRef.current;
+    if (!punto || !scroller) return;
+    const r = layoutRef.current.getBoundingClientRect();
+    scroller.scrollLeft += r.left + punto.fx * r.width - x;
+    scroller.scrollTop += r.top + punto.fy * r.height - y;
+  };
+  const centroPanel = () => {
+    const r = panelScrollRef.current.getBoundingClientRect();
+    return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+  };
+
+  // On a phone 100 % is much wider than the window (see anchoBase): it can
+  // always be zoomed out until the whole layout fits.
+  const limitarZoom = (zoom) =>
+    Math.min(MAX_ZOOM, Math.max(Math.min(MIN_ZOOM, window.innerWidth / anchoBase()), zoom));
+  const aplicarZoom = (zoom) => {
+    zoomRef.current = zoom;
+    setZoomPct(Math.round(zoom * 100));
+    applyLayoutSize();
+  };
+
   // anchor: optional {x, y} in client coordinates that must stay fixed on
   // screen while zooming (e.g. the mouse position for Ctrl+wheel).
   const changeZoom = (delta, anchor) => {
-    const next = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, +(zoomRef.current + delta).toFixed(2)));
+    const next = limitarZoom(+(zoomRef.current + delta).toFixed(2));
     if (next === zoomRef.current) return;
-
-    const layout = layoutRef.current;
-    const scroller = panelScrollRef.current;
-    let fx, fy;
-    if (anchor && layout && scroller) {
-      // Fraction of the layout that is under the anchor before resizing.
-      const r = layout.getBoundingClientRect();
-      if (r.width > 0 && r.height > 0) {
-        fx = (anchor.x - r.left) / r.width;
-        fy = (anchor.y - r.top) / r.height;
-      }
-    }
-
-    zoomRef.current = next;
-    setZoomPct(Math.round(next * 100));
-    applyLayoutSize();
-
-    if (fx !== undefined) {
-      // Scroll so that the same layout point ends up under the anchor again.
-      const r = layout.getBoundingClientRect();
-      scroller.scrollLeft += r.left + fx * r.width - anchor.x;
-      scroller.scrollTop += r.top + fy * r.height - anchor.y;
-    }
+    // Fraction of the layout that is under the anchor before resizing.
+    const punto = anchor && puntoLayout(anchor);
+    aplicarZoom(next);
+    if (punto) llevarPunto(punto, anchor);
   };
 
   const resetZoom = () => {
     zoomRef.current = 1;
     setZoomPct(100);
-    applyLayoutSize();
+    applyLayoutSize(true);
   };
+
+  // Touch: a long press is a right click, and two fingers zoom the layout
+  // keeping the point between them under them.
+  useEffect(() => {
+    const el = panelScrollRef.current;
+    if (!el) return;
+    return instalarGestos(el, {
+      esPlano: (t) => t === el || t === panelRef.current || !!layoutRef.current?.contains(t),
+      onPellizco: (centro) => {
+        const zoom = zoomRef.current;
+        const punto = puntoLayout(centro);
+        return (escala, nuevoCentro) => {
+          aplicarZoom(limitarZoom(zoom * escala));
+          llevarPunto(punto, nuevoCentro);
+        };
+      },
+    });
+  }, []);
 
   // Re-fit the SVG width only on real window resizes. Browser page-zoom also
   // fires "resize" while changing devicePixelRatio, so if the DPR changed we
@@ -281,7 +386,29 @@ export default function VisorPanelView(
   // would be immediately undone).
   useEffect(() => {
     let lastDpr = window.devicePixelRatio;
+    let lastAncho = window.innerWidth;
+    let giro = null; // { punto, temporizador } while the phone is being rotated
     const handleResize = () => {
+      if (ajustarAlto()) {
+        // Phone: only when it is rotated, not when the keyboard or the address
+        // bar change the height. A rotation gives several resizes, and the
+        // bars adapt too: the panel is measured when all has settled.
+        if (window.innerWidth === lastAncho && !giro) return;
+        clearTimeout(giro?.temporizador);
+        giro = {
+          // What was at the centre: the panel already has its new width here.
+          punto: giro ? giro.punto : puntoLayout({ ...centroPanel(), x: lastAncho / 2 }),
+          temporizador: setTimeout(() => {
+            const { punto } = giro;
+            giro = null;
+            applyLayoutSize(true);
+            llevarPunto(punto, centroPanel());
+          }, 150),
+        };
+        lastAncho = window.innerWidth;
+        return;
+      }
+      lastAncho = window.innerWidth;
       const dprChanged =
         Math.round(window.devicePixelRatio * 100) !== Math.round(lastDpr * 100);
       if (dprChanged || !layoutRef.current) {
@@ -291,8 +418,18 @@ export default function VisorPanelView(
       applyLayoutSize();
     };
     window.addEventListener("resize", handleResize);
-    return () => window.removeEventListener("resize", handleResize);
+    return () => {
+      clearTimeout(giro?.temporizador);
+      window.removeEventListener("resize", handleResize);
+    };
   }, []);
+
+  // The zonas may arrive after the layout, and on a phone their row leaves less
+  // height for it: fit it again, unless it has already been zoomed.
+  const hayZonas = zonas.length > 0;
+  useLayoutEffect(() => {
+    if (ajustarAlto() && zoomRef.current === 1) applyLayoutSize(true);
+  }, [hayZonas]);
 
   // Use the mouse wheel for HORIZONTAL scrolling over the layout only.
   useEffect(() => {
@@ -319,36 +456,77 @@ export default function VisorPanelView(
     return () => el.removeEventListener("wheel", handler);
   }, []);
 
+  // Compact: they do not fit in the top bar, so they go in the options menu
+  // (on a phone the layout is zoomed with two fingers).
+  const botonesZoom = (
+    <>
+      <button onClick={() => changeZoom(-ZOOM_STEP, compacto ? centroPanel() : undefined)} title="Alejar" style={compacto ? zoomBtnCompacto : zoomBtnStyle}>−</button>
+      <span style={{ color: "#fff", fontSize: 12, minWidth: 46, textAlign: "center" }}>{zoomPct}%</span>
+      <button onClick={() => changeZoom(ZOOM_STEP, compacto ? centroPanel() : undefined)} title="Acercar" style={compacto ? zoomBtnCompacto : zoomBtnStyle}>+</button>
+      <button
+        onClick={resetZoom}
+        title="Restablecer"
+        style={{ ...(compacto ? zoomBtnCompacto : zoomBtnStyle), whiteSpace: "nowrap" }}
+      >
+        Reset
+      </button>
+    </>
+  );
+
+  // Compact: the buttons of the command bar share its width.
+  const botonBarra = compacto ? { flex: "1 1 auto", padding: "9px 8px" } : null;
+
   return (
     <div
+      ref={visorRef}
+      className={barraOculta ? "visor visor-deslizable" : "visor"}
+      onScroll={(e) => {
+        const { scrollTop, scrollHeight, clientHeight } = e.currentTarget;
+        setBarraVisible(scrollTop > (scrollHeight - clientHeight) / 2);
+      }}
       style={{
         display: "flex",
         flexDirection: "column",
         width: "100vw",
-        height: "100vh",
         boxSizing: "border-box",
         background: "#000",
         overflowX: "hidden",
-        overflowY: "hidden",
+        overflowY: barraOculta ? "auto" : "hidden",
       }}
     >
+      {/* Top bar and layout: with the command bar hidden, they fill the screen. */}
+      <div
+        style={barraOculta
+          ? { flex: "0 0 100%", minHeight: 0, display: "flex", flexDirection: "column", scrollSnapAlign: "start", position: "relative" }
+          : { display: "contents" }}
+      >
       {/* Barra superior: estado + fecha/hora, zonas de control y zoom */}
       <div
         style={{
           flex: "0 0 auto",
           display: "flex",
           alignItems: "center",
-          gap: 12,
-          padding: "2px 12px",
+          gap: compacto ? 8 : 12,
+          padding: compacto ? "4px 8px" : "2px 12px",
+          ...(compacto && { position: "relative", flexWrap: apaisado ? "nowrap" : "wrap" }),
           background: "#000",
           color: "#fff",
           userSelect: "none",
         }}
       >
         {/* Cuadraditos de estado + fecha/hora (izquierda) y, a su derecha, el usuario y la banda */}
-        <div style={{ flex: "1 1 0", display: "flex", justifyContent: "flex-start", alignItems: "center", gap: 12 }}>
-          <div>
-            <Clock />
+        <div
+          style={{
+            flex: compacto && apaisado ? "0 1 auto" : "1 1 0",
+            display: "flex",
+            justifyContent: "flex-start",
+            alignItems: "center",
+            gap: compacto ? 8 : 12,
+            ...(compacto && { minWidth: 0 }),
+          }}
+        >
+          <div style={compacto ? { flex: "0 0 auto" } : undefined}>
+            <Clock compacto={compacto} />
             <div style={{ display: "flex" }}>
               {STATUS_COLORS.map((color) => (
                 <span key={`fixed-${color}`} style={statusSquare(color)} />
@@ -374,27 +552,25 @@ export default function VisorPanelView(
         )}
 
         {/* Opciones y zoom (derecha) */}
-        <div style={{ flex: "1 1 0", display: "flex", justifyContent: "flex-end", alignItems: "center", gap: 6 }}>
-          <MenuOpciones opciones={opciones} setOpcion={setOpcion} />
-          <button onClick={() => changeZoom(-ZOOM_STEP)} title="Alejar" style={zoomBtnStyle}>−</button>
-          <span style={{ color: "#fff", fontSize: 12, minWidth: 46, textAlign: "center" }}>{zoomPct}%</span>
-          <button onClick={() => changeZoom(ZOOM_STEP)} title="Acercar" style={zoomBtnStyle}>+</button>
-          <button
-            onClick={resetZoom}
-            title="Restablecer"
-            style={{ ...zoomBtnStyle, whiteSpace: "nowrap" }}
-          >
-            Reset
-          </button>
+        <div style={{ flex: compacto ? "0 0 auto" : "1 1 0", display: "flex", justifyContent: "flex-end", alignItems: "center", gap: 6 }}>
+          <MenuOpciones opciones={opciones} setOpcion={setOpcion}>
+            {compacto && (
+              <div style={{ display: "flex", alignItems: "center", gap: 6, padding: "8px 0 4px", borderTop: "1px solid #444" }}>
+                {botonesZoom}
+              </div>
+            )}
+          </MenuOpciones>
+          {!compacto && botonesZoom}
         </div>
       </div>
       <div
         id="panel-container"
+        className="plano"
         ref={panelScrollRef}
         style={{
           flexGrow: 1,
           display: "flex",
-          minHeight: "300px",
+          minHeight: compacto ? 120 : 300,
           position: "relative",
           overflow: "auto",
           borderTop: "2px solid #555",
@@ -499,7 +675,7 @@ export default function VisorPanelView(
               top: menuPos ? menuPos.top : contextMenu.y,
               left: menuPos ? menuPos.left : contextMenu.x,
               visibility: menuPos ? "visible" : "hidden",
-              maxHeight: "calc(100vh - 8px)",
+              maxHeight: "calc(100dvh - 8px)",
               overflowY: "auto",
               boxSizing: "border-box",
               background: "#222",
@@ -532,7 +708,7 @@ export default function VisorPanelView(
               <div
                 key={mando}
                 style={{
-                  padding: "4px 10px",
+                  padding: tactil ? "10px 14px" : "4px 10px",
                   whiteSpace: "nowrap",
                   cursor: "pointer",
                   borderRadius: 3,
@@ -548,6 +724,10 @@ export default function VisorPanelView(
           </div>
         )}
         </div>
+      </div>
+      {barraOculta && !barraVisible && (
+        <TiraMandos mando={String(cmdText ?? "").trim()} aviso={aviso} onAbrir={mostrarBarra} />
+      )}
       </div>
       {DEBUG_MODE && cvs.length > 0 && (
         <div
@@ -587,21 +767,25 @@ export default function VisorPanelView(
           <ContadoresEjes columns={cejes} onAction={onCejeAction}/>
         </div>
       )}
+      {/* Barra de mandos y registro. Compact: the log on top, then the input
+          and the buttons, in one or two rows depending on the width. */}
       <div
         style={{
           width: "100vw",
           boxSizing: "border-box",
           flex: "0 0 auto",
           display: "flex",
+          flexWrap: compacto ? "wrap" : "nowrap",
           alignItems: "stretch",
-          gap: 20,
+          gap: compacto ? 8 : 20,
           background: "#444",
-          padding: "12px 16px",
+          padding: compacto ? "6px 8px" : "12px 16px",
           minHeight: 52,
           borderTop: "1px solid rgba(255,255,255,0.15)",
+          scrollSnapAlign: barraOculta ? "end" : undefined,
         }}
       >
-        <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-start" }}>
+        <div style={compacto ? { display: "contents" } : { display: "flex", flexDirection: "column", alignItems: "flex-start" }}>
           <input
             list="cmd-history"
             value={cmdText}
@@ -609,8 +793,9 @@ export default function VisorPanelView(
             disabled={!puedeMandar}
             placeholder={puedeMandar ? "Introducir comando..." : "Solo visualización"}
             style={{
-              width: 260,
-              maxWidth: "60vw",
+              ...(compacto
+                ? { flex: "1 1 240px", minWidth: 0, boxSizing: "border-box" }
+                : { width: 260, maxWidth: "60vw" }),
               padding: "8px 10px",
               borderRadius: 6,
               border: "1px solid rgba(255,255,255,0.12)",
@@ -633,19 +818,20 @@ export default function VisorPanelView(
               <option key={i} value={cmd} />
             ))}
           </datalist>
-          <div style={{ marginTop: 10, display: "flex", gap: 10 }}>
-            <button onClick={handleCancelButton} disabled={!puedeMandar} style={{ background: "#666", color: "#fff" }}>
+          <div style={compacto ? { flex: "1 1 auto", display: "flex", gap: 8 } : { marginTop: 10, display: "flex", gap: 10 }}>
+            <button onClick={handleCancelButton} disabled={!puedeMandar} style={{ background: "#666", color: "#fff", ...botonBarra }}>
               Cancelar
             </button>
-            <button onClick={sendCommand} disabled={!puedeMandar} style={{ background: "#0a84ff", color: "#fff" }}>
+            <button onClick={sendCommand} disabled={!puedeMandar} style={{ background: "#0a84ff", color: "#fff", ...botonBarra }}>
               Ejecutar
             </button>
           </div>
         </div>
-        <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-start" }}>
-          <div>
+        <div style={compacto ? { flex: "1 1 auto", display: "flex", gap: 8 } : { display: "flex", flexDirection: "column", alignItems: "flex-start" }}>
+          <div style={compacto ? { flex: 1, display: "flex" } : undefined}>
             <button
               style={{
+                ...botonBarra,
                 background: mePendiente !== "" ? "#f00" : "#c8c8c8",
                 color: "#000",
                 cursor: mePendiente !== "" ? "pointer" : "not-allowed"
@@ -656,9 +842,10 @@ export default function VisorPanelView(
               ME
             </button>
           </div>
-          <div>
+          <div style={compacto ? { flex: 1, display: "flex" } : undefined}>
             <button
               style={{
+                ...botonBarra,
                 background: mePendiente !== "" ? "#00f" : "#c8c8c8",
                 color: "#000",
                 cursor: mePendiente !== "" ? "pointer" : "not-allowed"
@@ -671,23 +858,58 @@ export default function VisorPanelView(
           </div>
         </div>
 
-        <div
-          style={{
-            flex: "1 1 auto",
-            minWidth: 160,
-            color: "#fff",
-            fontSize: 14,
-            background: "rgba(0,0,0,0.5)",
-            padding: "4px 8px",
-            borderRadius: 6,
-            overflowY: 'auto',
-            maxHeight: "10vh"
-          }}
-        >
-          {log.map((item) => (
-            <div key={item.id}>{item.text}</div>
-          ))}
-        </div>
+        {compacto ? (
+          <div
+            onClick={() => setLogAbierto((a) => !a)}
+            style={{
+              order: -1,
+              flex: "1 1 100%",
+              minWidth: 0,
+              boxSizing: "border-box",
+              display: "flex",
+              gap: 6,
+              color: "#fff",
+              fontSize: 13,
+              background: "rgba(0,0,0,0.5)",
+              padding: "5px 8px",
+              borderRadius: 6,
+              cursor: "pointer",
+              overflowY: "auto",
+              maxHeight: "30dvh",
+            }}
+          >
+            <span>{logAbierto ? "▾" : "▸"}</span>
+            <div style={{ flex: "1 1 0", minWidth: 0 }}>
+              {log.length === 0 && <div style={{ color: "#aaa" }}>Registro</div>}
+              {(logAbierto ? log : log.slice(0, 1)).map((item) => (
+                <div
+                  key={item.id}
+                  style={logAbierto ? undefined : { overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
+                >
+                  {item.text}
+                </div>
+              ))}
+            </div>
+          </div>
+        ) : (
+          <div
+            style={{
+              flex: "1 1 auto",
+              minWidth: 160,
+              color: "#fff",
+              fontSize: 14,
+              background: "rgba(0,0,0,0.5)",
+              padding: "4px 8px",
+              borderRadius: 6,
+              overflowY: 'auto',
+              maxHeight: "10vh"
+            }}
+          >
+            {log.map((item) => (
+              <div key={item.id}>{item.text}</div>
+            ))}
+          </div>
+        )}
       </div>
     </div>
   );

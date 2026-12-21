@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import App from "./App.jsx";
+import { useCompacto } from "./dispositivo";
 
 // The client is served at the root and shows one banda de regulación, picked
 // with the selector of the top bar. The banda is kept in the URL (?banda=...,
@@ -94,9 +95,15 @@ const selectStyle = {
 // Selector of the banda shown (top bar, right of the user button). Hidden
 // when there is a single banda.
 export function SelectorBanda({ bandas, banda, onBanda }) {
+  const compacto = useCompacto();
   if (!bandas || bandas.length < 2) return null;
   return (
-    <select value={banda} onChange={(e) => onBanda(e.target.value)} title="Banda de regulación" style={selectStyle}>
+    <select
+      value={banda}
+      onChange={(e) => onBanda(e.target.value)}
+      title="Banda de regulación"
+      style={compacto ? { ...selectStyle, flex: "0 1 auto", minWidth: 48, padding: "8px 6px" } : selectStyle}
+    >
       {bandas.map((b) => (
         <option key={b.Id} value={b.Id}>{b.Nombre}</option>
       ))}

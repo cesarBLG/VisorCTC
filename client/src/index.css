@@ -28,6 +28,8 @@ body {
   place-items: center;
   min-width: 320px;
   min-height: 100vh;
+  min-height: 100dvh;
+  overscroll-behavior: none;
 }
 
 h1 {
@@ -64,6 +66,48 @@ button:focus-visible {
   }
   button {
     background-color: #f9f9f9;
+  }
+}
+
+/* Whole window. dvh leaves out the address bar of phone browsers. */
+.visor {
+  height: 100vh;
+  height: 100dvh;
+}
+
+/* Layout: the browser scrolls it with one finger; pinching is handled in
+   gestos.js (it zooms the layout, not the page). */
+.plano {
+  touch-action: pan-x pan-y;
+  overscroll-behavior: contain;
+}
+
+/* Phone held sideways: the command bar is below the screen, and scrolling down
+   brings it in. It always ends up either hidden or whole. */
+.visor-deslizable {
+  scroll-snap-type: y mandatory;
+  overscroll-behavior: contain;
+}
+.visor-deslizable .plano {
+  /* A vertical drag the layout does not need scrolls the window. */
+  overscroll-behavior-y: auto;
+}
+
+@media (pointer: coarse) {
+  /* A long press opens the mandos menu instead of selecting text. */
+  .plano {
+    -webkit-user-select: none;
+    user-select: none;
+    -webkit-touch-callout: none;
+  }
+  .plano input {
+    -webkit-user-select: text;
+    user-select: text;
+  }
+  /* With smaller text, iPhones zoom the page in when a field gets the focus. */
+  input,
+  select {
+    font-size: 16px !important;
   }
 }
 

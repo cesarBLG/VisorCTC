@@ -11,6 +11,7 @@ import { renderIMV } from './renderers/imv';
 import { renderFMV } from './renderers/fmv';
 import { renderPN } from './renderers/pn';
 import { renderIGA } from './renderers/iga';
+import { ajustarAlto } from './dispositivo';
 import { parseRutaPendiente, indexarRutas, elementosDestino, enmarcar, pintarRuta } from './rutaPreview';
 
 // Debug-only UI (contadores de ejes): shown only while running the dev server.
@@ -146,11 +147,25 @@ function App({ banda, bandas, onBanda }) {
       document.body.classList.remove("blink-off");
     };
   }, []);
-  // Re-applies the layout width based on current window size and in-app zoom.
-  const applyLayoutSize = () => {
+  // Width of the layout at 100 % zoom: the window's or, on a phone, the one
+  // that fills the height of the panel. The latter is kept until the next
+  // measure (medir), so that opening the log does not change the scale.
+  const anchoAltoRef = useRef(null);
+  const anchoBase = (medir = false) => {
+    if (!ajustarAlto()) return window.innerWidth;
+    if (medir || !anchoAltoRef.current) {
+      const vista = layoutRef.current?.querySelector("svg")?.viewBox.baseVal;
+      const alto = panelRef.current?.parentElement.clientHeight;
+      if (!vista?.height || !alto) return window.innerWidth;
+      anchoAltoRef.current = Math.max(window.innerWidth, (alto * vista.width) / vista.height);
+    }
+    return anchoAltoRef.current;
+  };
+  // Re-applies the layout width based on its base width and in-app zoom.
+  const applyLayoutSize = (medir = false) => {
     const el = layoutRef.current;
     if (!el) return;
-    el.style.width = `${Math.round(window.innerWidth * (zoomRef.current || 1))}px`;
+    el.style.width = `${Math.round(anchoBase(medir) * (zoomRef.current || 1))}px`;
   };
 
   // --- INITIALIZATION ---
@@ -559,7 +574,7 @@ function App({ banda, bandas, onBanda }) {
         // zoom (so it never grows). Fixed pixels get multiplied by browser zoom,
         // Size to the current window width (x in-app zoom). Fixed pixels let
         // our own zoom enlarge it and produce internal scrollbars.
-        applyLayoutSize();
+        applyLayoutSize(true);
         const layerNames = ["Destino", "Señal", "Bloqueo", "Estación", "CV", "Aguja", "IMV", "FMV", "PN", "IGA", "Pantallas", "Cruzamientos"]
         for (const i in layerNames) {
           const layerName = layerNames[i];
@@ -688,6 +703,7 @@ function App({ banda, bandas, onBanda }) {
       zoomRef={zoomRef}
       onPanelContextMenu={handlePanelRightClick}
       applyLayoutSize={applyLayoutSize}
+      anchoBase={anchoBase}
       numeraTrenCv={numeraTrenCv}
       numeraTren={numeraTren}
       setNumeraTren={setNumeraTren}

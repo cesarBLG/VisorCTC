@@ -10,6 +10,7 @@
 * Posibilidad de introducir órdenes por medio de teclado o ratón.
 * Vista previa de rutas: con un mando de ruta a medio introducir (`I`, `R` o `M` y la señal de inicio), los destinos posibles se enmarcan (verde para itinerario y rebase, azul para maniobra) y, al pasar el ratón sobre uno, se colorean las secciones de su ruta.
 * Opciones de usuario (botón *Opciones*, guardadas en el navegador): *Marcar rutas posibles* activa la vista previa de rutas, y *Requerir confirmación mandos* exige confirmar el mando (Intro, clic derecho o *Ejecutar*); desactivada, el mando se envía al pulsar su última parte (los mandos `I`, `R`, `M` y `ER` tienen dos partes: señal de inicio y destino; el resto, una). Ambas están activadas por defecto.
+* Uso en móviles: las barras se adaptan a pantallas pequeñas y el videográfico empieza ajustado al alto del panel. Se desplaza con un dedo y se amplía con dos (también en *Opciones*); la pulsación larga sobre un elemento abre su menú de mandos, y un toque sobre una zona, el suyo. El registro muestra solo la última línea; al tocarlo se despliega. Con el móvil apaisado, la barra de mandos queda oculta debajo del videográfico: aparece al deslizar hacia arriba, o por sí sola si hay un mando especial pendiente de confirmar. Mientras está oculta, una tira muestra el mando a medio introducir y, durante unos segundos, el último mensaje del registro; al tocarla aparece la barra.
 * Modificación dinámica del SVG del panel en función del estado de cada componente del enclavamiento.
 
 ## Control de Tráfico Centralizado

@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { useApaisado, useCompacto, useTactil } from "./dispositivo";
 
 // Indicadores de control de zonas (parte superior de la ventana).
 // Fondo: estado de control de la zona por parte de este operador.
@@ -35,6 +36,7 @@ const menuStyle = {
   boxSizing: "border-box",
 };
 const SUBMENU_WIDTH = 180;
+const MENU_TACTIL_WIDTH = 240;
 
 const resaltar = (e) => { e.currentTarget.style.background = "rgba(255,255,255,0.12)"; };
 const quitarResalte = (e) => { e.currentTarget.style.background = "transparent"; };
@@ -55,17 +57,31 @@ const descripcionControl = (zona) => {
 export default function IndicadoresZonas({ zonas, depComunicacion, onAccion }) {
   const [menu, setMenu] = useState(null); // { x, y, zona }
   // "Ofrecer a" / "Ceder a" submenu, placed beside its item: { top, left | right }.
+  // On a touch screen its names go inside the menu, below the item.
   const [submenu, setSubmenu] = useState(null);
+  const compacto = useCompacto();
+  const apaisado = useApaisado();
+  const tactil = useTactil();
+  // Pointer of the last press on a zona: a tap opens the menu, as a right click does.
+  const punteroRef = useRef("mouse");
+  const menuRef = useRef(null);
+  const itemStyle = tactil ? { ...menuItemStyle, padding: "10px 12px" } : menuItemStyle;
 
   // Any click elsewhere (or Escape) closes the menu.
   useEffect(() => {
     if (!menu) return;
     const close = () => { setMenu(null); setSubmenu(null); };
     const onKey = (e) => { if (e.key === "Escape") close(); };
+    // Phones send no click for a tap on something that is not clickable.
+    const onPointerDown = (e) => {
+      if (e.pointerType !== "mouse" && !menuRef.current?.contains(e.target)) close();
+    };
     window.addEventListener("click", close);
+    window.addEventListener("pointerdown", onPointerDown);
     window.addEventListener("keydown", onKey);
     return () => {
       window.removeEventListener("click", close);
+      window.removeEventListener("pointerdown", onPointerDown);
       window.removeEventListener("keydown", onKey);
     };
   }, [menu]);
@@ -76,7 +92,7 @@ export default function IndicadoresZonas({ zonas, depComunicacion, onAccion }) {
   const openMenu = (e, zona) => {
     e.preventDefault();
     e.stopPropagation();
-    const x = Math.min(e.clientX, window.innerWidth - 160);
+    const x = Math.max(4, Math.min(e.clientX, window.innerWidth - (tactil ? MENU_TACTIL_WIDTH + 4 : 160)));
     setMenu({ x, y: e.clientY, zona: zona.Id });
     setSubmenu(null);
   };
@@ -98,7 +114,9 @@ export default function IndicadoresZonas({ zonas, depComunicacion, onAccion }) {
   return (
     <div
       style={{
-        flex: "0 1 auto",
+        // Compact: a row of their own, or the free space if held sideways.
+        flex: !compacto ? "0 1 auto" : apaisado ? "1 1 0" : "1 1 100%",
+        order: compacto && !apaisado ? 1 : 0,
         minWidth: 0,
         boxSizing: "border-box",
         display: "flex",
@@ -117,7 +135,9 @@ export default function IndicadoresZonas({ zonas, depComunicacion, onAccion }) {
           <div
             key={zona.Id}
             title={`Zona ${zona.Nombre}: ${zona.Dependencias.join(", ")}\n${descripcionControl(zona)}`}
-            style={{ flex: "0 0 auto", minWidth: 96, display: "flex", flexDirection: "column", cursor: "context-menu" }}
+            style={{ flex: "0 0 auto", minWidth: compacto ? 72 : 96, display: "flex", flexDirection: "column", cursor: "context-menu" }}
+            onPointerDown={(e) => { punteroRef.current = e.pointerType; }}
+            onClick={(e) => { if (punteroRef.current !== "mouse") openMenu(e, zona); }}
             onContextMenu={(e) => openMenu(e, zona)}
           >
             <div
@@ -129,7 +149,7 @@ export default function IndicadoresZonas({ zonas, depComunicacion, onAccion }) {
                 justifyContent: "center",
                 background: CONTROL_COLORS[zona.Estado] ?? "#000",
                 fontFamily: "monospace",
-                fontSize: 22,
+                fontSize: compacto ? 18 : 22,
               }}
             >
               <span
@@ -139,8 +159,8 @@ export default function IndicadoresZonas({ zonas, depComunicacion, onAccion }) {
                 {zona.Nombre}
               </span>
             </div>
-            <div style={{ height: 8, background: MODO_COLORS[zona.Numeracion] ?? "#000" }} />
-            <div style={{ height: 8, background: MODO_COLORS[zona.Enrutamiento] ?? "#000" }} />
+            <div style={{ height: compacto ? 5 : 8, background: MODO_COLORS[zona.Numeracion] ?? "#000" }} />
+            <div style={{ height: compacto ? 5 : 8, background: MODO_COLORS[zona.Enrutamiento] ?? "#000" }} />
           </div>
         );
       })}
@@ -160,18 +180,37 @@ export default function IndicadoresZonas({ zonas, depComunicacion, onAccion }) {
           onAccion(zonaMenu.Id, accion, destinatario);
           cerrar();
         };
+        const listaNombres = nombres.map((nombre) => (
+          <div
+            key={nombre}
+            style={{ ...itemStyle, overflow: "hidden", textOverflow: "ellipsis", ...(tactil && { paddingLeft: 28 }) }}
+            title={nombre}
+            onMouseEnter={resaltar}
+            onMouseLeave={quitarResalte}
+            onClick={() => accion("ceder", nombre)}
+          >
+            {nombre}
+          </div>
+        ));
         return (
           <div
-            style={{ ...menuStyle, top: menu.y, left: menu.x, maxHeight: `calc(100vh - ${menu.y}px - 8px)` }}
+            ref={menuRef}
+            style={{
+              ...menuStyle,
+              top: menu.y,
+              left: menu.x,
+              maxHeight: `calc(100dvh - ${menu.y}px - 8px)`,
+              ...(tactil && { width: MENU_TACTIL_WIDTH }),
+            }}
             onClick={(e) => e.stopPropagation()}
           >
             <div style={{ padding: "4px 8px", fontWeight: "bold", fontSize: 14 }}>Zona {zonaMenu.Nombre}</div>
             <hr style={{ margin: "4px 0", border: "none", borderTop: "1px solid #444" }} />
-            <div style={{ ...menuItemStyle, cursor: "default", color: "#aaa", fontSize: 13 }}>{descripcionControl(zonaMenu)}</div>
+            <div style={{ ...menuItemStyle, cursor: "default", color: "#aaa", fontSize: 13, ...(tactil && { whiteSpace: "normal" }) }}>{descripcionControl(zonaMenu)}</div>
             {items.map(([id, texto]) => (
               <div
                 key={id}
-                style={menuItemStyle}
+                style={itemStyle}
                 onMouseEnter={(e) => { resaltar(e); setSubmenu(null); }}
                 onMouseLeave={quitarResalte}
                 onClick={() => accion(id)}
@@ -182,7 +221,7 @@ export default function IndicadoresZonas({ zonas, depComunicacion, onAccion }) {
             {nombres.length > 0 && (
               <div
                 style={{
-                  ...menuItemStyle,
+                  ...itemStyle,
                   display: "flex",
                   justifyContent: "space-between",
                   gap: 12,
@@ -192,10 +231,11 @@ export default function IndicadoresZonas({ zonas, depComunicacion, onAccion }) {
                 onClick={abrirSubmenu}
               >
                 <span>{verbo} a</span>
-                <span>▸</span>
+                <span>{tactil && submenu ? "▾" : "▸"}</span>
               </div>
             )}
-            {submenu && nombres.length > 0 && (
+            {submenu && tactil && listaNombres}
+            {submenu && !tactil && nombres.length > 0 && (
               <div
                 style={{
                   ...menuStyle,
@@ -203,21 +243,10 @@ export default function IndicadoresZonas({ zonas, depComunicacion, onAccion }) {
                   left: submenu.left,
                   right: submenu.right,
                   maxWidth: SUBMENU_WIDTH,
-                  maxHeight: `calc(100vh - ${submenu.top}px - 8px)`,
+                  maxHeight: `calc(100dvh - ${submenu.top}px - 8px)`,
                 }}
               >
-                {nombres.map((nombre) => (
-                  <div
-                    key={nombre}
-                    style={{ ...menuItemStyle, overflow: "hidden", textOverflow: "ellipsis" }}
-                    title={nombre}
-                    onMouseEnter={resaltar}
-                    onMouseLeave={quitarResalte}
-                    onClick={() => accion("ceder", nombre)}
-                  >
-                    {nombre}
-                  </div>
-                ))}
+                {listaNombres}
               </div>
             )}
           </div>
