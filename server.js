@@ -378,7 +378,17 @@ const handleMessage = (topic, message) => {
   //console.log(`📩 MQTT [${topic}] ${message}`);
 
   if (topic === "numerador") {
-    const data = JSON.parse(message);
+    let data;
+    try {
+      data = JSON.parse(message);
+    } catch (err) {
+      console.warn("⚠️ Invalid JSON message:", message);
+      return;
+    }
+    if (data?.Id === undefined || data?.Tren === undefined) {
+      console.warn("⚠️ Invalid numerador message:", message);
+      return;
+    }
     numeradorTrenes?.asignarTrenManual(data.Id, data.Tren);
     return;
   }
@@ -499,6 +509,10 @@ wss.on("connection", (ws) => {
       console.warn("⚠️ Invalid WebSocket message:", String(msg));
       return;
     }
+    if (data === null || typeof data !== "object") {
+      console.warn("⚠️ Invalid WebSocket message:", String(msg));
+      return;
+    }
     console.log(`📨 WebSocket received (${ws.usuario.nombre}):`, data);
     // Espectadores only watch: no commands, numbering nor zona actions.
     if (!puedeOperar(ws.usuario) && ["mando", "numerar", "zona", "mqtt"].includes(data.type)) {
@@ -520,6 +534,10 @@ wss.on("connection", (ws) => {
       //console.log(`➡️ Sending to MQTT: ${topic} ${payload}`);
       mqttClient.publish(topic, payload);
     } else if (data.type === "numerar") {
+      if (data.payload?.Id === undefined || data.payload?.Tren === undefined) {
+        console.warn("⚠️ Invalid numerar message:", String(msg));
+        return;
+      }
       const zona = zonas.zonaNoControladaElemento(ws, data.payload?.Id);
       if (zona) {
         rechazar(ws, `Numeración rechazada: ${data.payload.Id} (zona ${zona.nombre} no controlada)`);
@@ -537,6 +555,10 @@ wss.on("connection", (ws) => {
         ws.send(JSON.stringify(zonas.mensajePara(ws)));
       }
     } else if (data.type === "mqtt") {
+      if (typeof data.topic !== "string" || typeof data.payload !== "string") {
+        console.warn("⚠️ Invalid mqtt message:", String(msg));
+        return;
+      }
       mqttClient.publish(data.topic, data.payload);
     }
   });

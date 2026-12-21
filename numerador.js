@@ -55,10 +55,13 @@ class numerador {
                     }
                 }
                 for (const blq of dependencia.Bloqueos ?? []) {
-                    const full_id = `${dep_id}:${blq.Colateral}${blq.Via ?? ""}`
+                    const full_id = `${dep_id}:${blq.Colateral}${blq.Vía ?? ""}`
                     this.bloqueos[full_id] = blq;
                 }
                 for (const [id, sig] of Object.entries(dependencia.Señales)) {
+                    // Las indicadoras (agujas, dirección, salida) no protegen rutas y pueden compartir
+                    // posición con una señal real: no intervienen en las reservas
+                    if (sig.Clase === "Indicadora") continue;
                     const full_id = dep_id+":"+id;
                     sig.Sección = normalizeId(sig.Sección, dep_id);
                     const sec = this.secciones[sig.Sección];
@@ -152,6 +155,7 @@ class numerador {
         const idsAntiguos = new Set(cv.Trenes.map(t => t.Id));
         // Los trenes del CV pasan a ser uno solo: renombrarlos en todos los CVs consecutivos que ocupan
         const cvsRenombrados = this.cvsConsecutivosTren(idCV, idsAntiguos);
+        let changed = new Set();
         // Anular las reservas de los trenes sustituidos
         for (const idAntiguo of idsAntiguos) {
             const tren2 = this.trenes[idAntiguo];
@@ -161,15 +165,16 @@ class numerador {
                 if (!sec) continue;
                 if (sec.TrenReservado && sec.TrenReservado.Id === idAntiguo) {
                     sec.TrenReservado = undefined;
+                    changed.add(idSeccion);
                 }
             }
             tren2.Reserva = [];
         }
-        let changed = new Set();
         for (const idCV2 of cvsRenombrados) {
             const cv2 = this.cvs[idCV2];
             if (idCV2 === idCV) {
-                cv2.Trenes = [{Id: idTren}];
+                // Si solo había un tren, sigue siendo el mismo: conservar su sentido
+                cv2.Trenes = [{Id: idTren, Sentido: cv2.Trenes.length === 1 ? cv2.Trenes[0].Sentido : undefined}];
             } else {
                 let renombrado = false;
                 cv2.Trenes = cv2.Trenes.filter(tren => {
@@ -283,7 +288,7 @@ class numerador {
                             const señal = this.señales[idSeñal];
                             if (señal && señal.Abierta) {
                                 stop = true;
-                                if (sec.LadoReserva === oppLado(currentLado)) sec.LadoReserva = null;
+                                if (sec.LadoReserva === oppLado(lado)) sec.LadoReserva = null;
                                 break;
                             }
                         }
@@ -291,7 +296,7 @@ class numerador {
                         for (const [index,idSeñal] of sec2.Señales[oppLado(currentLado)].entries()) {
                             const señal = this.señales[idSeñal];
                             if (señal && señal.Abierta) {
-                                ladoReserva = oppLado(currentLado);
+                                ladoReserva = oppLado(lado);
                                 stop = true;
                                 break;
                             } else if (señal && pin === index) {
@@ -311,6 +316,7 @@ class numerador {
     }
     siguienteSeccion(idSeccion, lado, reserva) {
         const sec = this.secciones[idSeccion];
+        if (!sec) return null;
         const sigs = sec.Conexiones[lado];
         let pin = 0;
         if (sec.Posición === "-" && (sec.Lado === lado || sec.Tipo === "Cruzamiento"))
@@ -358,7 +364,8 @@ class numerador {
             const cv2 = this.cvs[this.getIdCV(sig.Id)];
             if (cv2 && cv2.Estado === "Ocupado") {
                 if (cv2.Trenes.length > 0) {
-                    tren = lado === "Impar" ? cv2.Trenes[0] : cv2.Trenes[cv2.Trenes.length-1];
+                    const ladoCV2 = sig.InvertirParidad ? oppLado(lado) : lado;
+                    tren = ladoCV2 === "Impar" ? cv2.Trenes[0] : cv2.Trenes[cv2.Trenes.length-1];
                     tren = {Id: tren.Id, Sentido: lado};
                 }
             } else if (sec2.Estado === "Reservado") {
@@ -421,13 +428,15 @@ class numerador {
         idCV = cv.Id;
         if (cv.Estado === estado) return;
         let changedCV = new Set();
+        let idCola = null;
         if (estado === "Ocupado") {
             const prioridad = (tren) => {
                 const sec = this.secciones[tren.Conexión.IdPropio];
                 let pri = 0;
                 if (sec.TrenReservado && sec.TrenReservado.Id === tren.Id) pri += 1;
                 pri *= 2;
-                const sig = this.siguienteSeccion(tren.Conexión.IdPropio, tren.Conexión.InvertirParidad ? oppLado(tren.Sentido) : tren.Sentido, false);
+                // Comprobar que la sección propia (p. ej. una aguja) está orientada hacia la sección de la que viene el tren
+                const sig = this.siguienteSeccion(tren.Conexión.IdPropio, oppLado(tren.Sentido), false);
                 if (sig && this.isSameSection(sig.Id, tren.Conexión.Id)) pri += 1;
                 pri *= 3;
                 if (sec.LadoReserva && sec.LadoReserva === tren.Sentido)
@@ -445,7 +454,7 @@ class numerador {
             for (let lado of ["Impar", "Par"]) {
                 for (let sig of cv.Conexiones[lado]) {
                     const lado2 = sig.InvertirParidad ? oppLado(lado) : lado;
-                    if (!this.isSameSection(this.siguienteSeccion(sig.Id, oppLado(lado2), false).Id, sig.IdPropio)) continue;
+                    if (!this.isSameSection(this.siguienteSeccion(sig.Id, oppLado(lado2), false)?.Id, sig.IdPropio)) continue;
                     const sec2 = this.secciones[sig.Id];
                     if (!sec2 || sec2.Estado !== "Ocupado") continue;
                     const cv2 = this.cvs[sig.IdCV];
@@ -477,8 +486,15 @@ class numerador {
             }
 
             if (cv.Cola && cv.Cola.length > 0) {
-                tren = cv.Cola.shift();
-            } else if (!tren || varios || maxPrioridad < 0) {
+                // El número en cola se asigna al final, renombrando al tren que entra en el CV.
+                // Un tren vecino que se aleja sin reserva hacia este CV no es el que entra.
+                idCola = cv.Cola.shift().Id;
+                if (tren && tren.SentidoAnterior && tren.SentidoAnterior !== tren.Sentido) {
+                    const reservado = this.secciones[tren.Conexión.IdPropio].TrenReservado;
+                    if (!reservado || reservado.Id !== tren.Id) tren = null;
+                }
+            }
+            if (!tren || varios || maxPrioridad < 0) {
                 tren = {Id: this.idDesconocido()}
             }
 
@@ -527,7 +543,7 @@ class numerador {
                     // Comprobar sentido de circulación
                     for (const lado of ["Impar", "Par"]) {
                         for (const sig of cv.Conexiones[lado]) {
-                            if (!this.isSameSection(this.siguienteSeccion(sig.IdPropio, lado, false).Id, sig.Id)) continue;
+                            if (!this.isSameSection(this.siguienteSeccion(sig.IdPropio, lado, false)?.Id, sig.Id)) continue;
                             const cv2 = this.cvs[sig.IdCV];
                             if (!cv2 || cv2.Estado !== "Ocupado") continue;
                             const sec2 = this.secciones[sig.Id];
@@ -549,7 +565,7 @@ class numerador {
                         const sec2 = this.secciones[sig.Id];
                         if (!sec2 || sec2.Estado !== "Ocupado") continue;*/
                         for (const sig of cv.Conexiones[lado]) {
-                            if (!this.isSameSection(this.siguienteSeccion(sig.IdPropio, lado, false).Id, sig.Id)) continue;
+                            if (!this.isSameSection(this.siguienteSeccion(sig.IdPropio, lado, false)?.Id, sig.Id)) continue;
                             const cv2 = this.cvs[sig.IdCV];
                             if (!cv2 || cv2.Estado !== "Ocupado") continue;
                             const sec2 = this.secciones[sig.Id];
@@ -574,7 +590,7 @@ class numerador {
                 cv.Trenes.splice(ladoEliminar === "Impar" ? 0 : cv.Trenes.length-1, 1);
                 this.trenes[tren.Id].Ocupado = this.trenes[tren.Id].Ocupado.filter(function(s) { return s != idCV; });
                 if (nuevoCV) {
-                    tren.Sentido = oppLado(nuevoLado);
+                    tren.Sentido = nuevoLado;
                     const cv2 = this.cvs[nuevoCV];
                     if (nuevoLado === "Impar") cv2.Trenes.push(tren);
                     else cv2.Trenes.unshift(tren);
@@ -606,6 +622,7 @@ class numerador {
         }
 
         this.send([...changed]);
+        if (idCola !== null) this.asignarTrenManual(idCV, idCola);
     }
     onCambioEstadoSeccion(idSeccion, estado) {
         const sec = this.secciones[idSeccion];
