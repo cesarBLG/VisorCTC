@@ -40,7 +40,7 @@ const cargarOpciones = () => {
 };
 
 // Mandos given in two parts (start signal + destination); the rest take one.
-const MANDOS_DOS_PARTES = new Set(["I", "ID", "A", "A1", "A2", "R", "RA", "RA1", "RA2", "M", "MA", "MA1", "MA2", "ER", "ERA", "ERA1", "ERA2"]);
+const MANDOS_DOS_PARTES = new Set(["I", "ID", "A", "A1", "A2", "A3", "A4", "R", "RA", "RA1", "RA2", "RA3", "RA4", "M", "MA", "MA1", "MA2", "MA3", "MA4", "ER", "ERA", "ERA1", "ERA2", "ERA3", "ERA4"]);
 // A command built by clicking is complete when it has all its parts: two-part
 // mandos need the destination after "MANDO DEP SEÑAL".
 const mandoCompleto = (cmd) => {
@@ -601,7 +601,7 @@ function App({ banda, bandas, onBanda }) {
               if (spl.length > 0) Mandos = spl[spl.length-1].split(',');
             } else {
               const mandosDefecto = ["CSP","I","B","RAL", undefined, "MAG", undefined, undefined, "CPN", undefined, "CS", undefined]
-              const mandos = [["CSP","BD","ABD","AS","AAS","DEI"],["I","M","R","ID","DAI","DAB","CSEÑ","SA","ASA","BS","ABS","FAI","AFA"], ["B", "AB", "PB", "APB", "CSB", "NSB"], ["RAL", "C", "L", "ME","LD","LN","BCA","DCA"], ["LC", "BTV", "DTV"], ["MAG", "AN", "AI", "MAE", "ANE", "AIA", "BIA", "DIA", "BA", "ABA"], [], [], ["CPN", "APN"], [], ["CS", "NPS"], ["LC", "BIV", "DIV"]]
+              const mandos = [["CSP","BD","ABD","AS","AAS","DEI"],["I","M","R","ID","DAI","DAB","CSEÑ","SA","ASA","BS","ABS","FAI","AFA"], ["B", "AB", "PB", "APB", "CSB", "NSB"], ["RAL", "C", "L", "ME","LD","LN","BCA","DCA"], ["LC", "BTV", "DTV"], ["MAG", "AN", "AI", "MAE", "ANE", "AIE", "BIA", "DIA", "BA", "ABA"], [], [], ["CPN", "APN"], [], ["CS", "NPS"], ["LC", "BIV", "DIV"]]
               Mandos = mandos[i]
               MandoPredeterminado = mandosDefecto[i]
             }

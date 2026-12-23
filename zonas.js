@@ -17,6 +17,9 @@
 // - A Supervisor can take (retirar) any zona from whoever controls it.
 // - A zona becomes free when its controller has no client left whose banda
 //   contains it.
+// - The enrutador can run in a zona if the numerador is active and some route
+//   of the enrutador starts in it; it is active by default, and the
+//   controller can deactivate and activate it.
 //
 // Clients are opaque objects (the WebSocket connections); each one must carry
 // its banda as client.banda ({ dependencias: Set | null }) and its user as
@@ -58,6 +61,8 @@ export default class Zonas {
         controlador: null, // user name
         ofrecida: false,
         destinatario: null, // user the zona is offered to (null: anyone)
+        enrutable: false, // some route of the enrutador starts in the zona
+        enrutador: false, // the enrutador is active in the zona
       };
       for (const dep of dependencias) {
         const otra = this.porDependencia.get(dep);
@@ -93,6 +98,36 @@ export default class Zonas {
 
   get activo() {
     return this.zonas.size > 0;
+  }
+
+  // Zona of the first element of a command (the start of a route), or null.
+  zonaComando(comando) {
+    const ref = this.referencias(comando)[0];
+    return ref ? this.zonaDe(ref.dep, ref.id) : null;
+  }
+
+  // comandos: the route commands of the enrutador (none without numerador).
+  // The zonas they start in may run the enrutador, active by default.
+  configurarEnrutador(comandos) {
+    for (const comando of comandos) {
+      const zona = this.zonaComando(comando);
+      if (zona) zona.enrutable = zona.enrutador = true;
+    }
+  }
+
+  // Whether the enrutador may send this route command: active in its zona.
+  // Routes outside every zona (or without zonas) are always active.
+  enrutadorActivo(comando) {
+    const zona = this.zonaComando(comando);
+    return !zona || zona.enrutador;
+  }
+
+  puedeActivarEnrutador(client, zona) {
+    return zona.enrutable && !zona.enrutador && puedeOperar(client.usuario) && this.controla(client, zona);
+  }
+
+  puedeDesactivarEnrutador(client, zona) {
+    return zona.enrutable && zona.enrutador && puedeOperar(client.usuario) && this.controla(client, zona);
   }
 
   // A banda contains a zona if it regulates any dependencia the zona touches.
@@ -252,6 +287,14 @@ export default class Zonas {
         zona.ofrecida = false;
         zona.destinatario = null;
         return true;
+      case "activar_enrutador":
+        if (!this.puedeActivarEnrutador(client, zona)) return false;
+        zona.enrutador = true;
+        return true;
+      case "desactivar_enrutador":
+        if (!this.puedeDesactivarEnrutador(client, zona)) return false;
+        zona.enrutador = false;
+        return true;
     }
     return false;
   }
@@ -295,7 +338,9 @@ export default class Zonas {
         Destinatarios: this.destinatarios(client, zona, clientes),
         // "manual" | "SGR" | "CTC"
         Numeracion: this.numeracion ? "CTC" : "manual",
-        Enrutamiento: "manual",
+        Enrutamiento: zona.enrutador ? "CTC" : "manual",
+        ActivarEnrutador: this.puedeActivarEnrutador(client, zona),
+        DesactivarEnrutador: this.puedeDesactivarEnrutador(client, zona),
       });
     }
     return { type: "zonas", zonas };

@@ -18,6 +18,7 @@
 * Front-end de comunicaciones con Remotas de enclavamientos
 * Servidor web para sistema videográfico (archivos estáticos y WebSocket de comunicación)
 * Numerador de trenes (en desarrollo)
+* Enrutador: establecimiento automático de rutas según el número de tren
 
 ## Normativa
 
@@ -91,6 +92,7 @@ node server.js config/mi_ctc.json
 | `Usuarios` | Ruta del fichero de usuarios (ver *Usuarios y roles*). | `usuarios.txt` en la carpeta del fichero de configuración |
 | `RolInvitado` | Rol de los usuarios invitados: `Espectador`, `Operador` o `Supervisor`. | `Espectador` |
 | `Numerador` | Activa el numerador de trenes del CTC. | Desactivado |
+| `Enrutador` | Ruta del fichero JSON del enrutador (ver *Enrutador*). Requiere `Numerador`. | Sin enrutador |
 | `ENCEs` | Array con las rutas de los ficheros JSON de configuración de topología de cada enclavamiento. | Vacío (`[]`) |
 
 ### Ejemplo
@@ -172,9 +174,36 @@ Indicadores en la parte superior de la ventana:
 * Fondo: negro, no controlada por este usuario; rojo, controlada; azul, cedida por este usuario, que aún la controla; naranja, ofrecida a este usuario (o a todos).
 * El menú y la descripción emergente de la zona indican quién la controla y a quién está ofrecida.
 * Mnemónico amarillo intermitente: sin comunicación con algún enclavamiento de la zona (`DEP_DAT` ≠ 1).
-* Barra superior, numeración: verde si `Numerador` está activado y negro si no. Barra inferior, enrutamiento: siempre negro (manual).
+* Barra superior, numeración: verde si `Numerador` está activado y negro si no. Barra inferior, enrutamiento: verde con el enrutador activo en la zona y negro si no (manual).
 
 Las respuestas de órdenes (mando especial pendiente) solo llegan a los puestos que controlan la zona.
+
+### Enrutador
+
+El enrutador pide rutas automáticamente cuando un tren ocupa un CV *disparador*, según el número de tren que le da el numerador:
+
+```json
+{
+  "Disparadores": [
+    {
+      "CVs": ["HM:CV120", "BS:CV100", "BS:CVE'2", "BS:CV06"],
+      "Reglas": [
+        { "Tren": "18\\d\\d[02468]", "Rutas": ["I BS E2 AR2"] },
+        { "Tren": "\\d*[02468]", "Sentido": "Par", "Rutas": ["I BS E2 GZ2", "I BS E2 AR2"] }
+      ]
+    }
+  ]
+}
+```
+
+* `CVs`: un CV (`"DEP:CV"`) o una lista; todos disparan las mismas reglas.
+* `Reglas`: se toma la primera que coincide con el tren. `Tren` es una expresión regular que debe abarcar el número completo; `Sentido`, `Par` o `Impar`. Sin ninguno de los dos, la regla vale para cualquier tren.
+* `Condiciones` (opcional): lista de condiciones de horario que deben cumplirse antes de pedir la ruta: `{ "Tipo": "Llegada" | "Salida" | "Aproximación" | "HoraSalida", "Estación": "BS", "Tren": "18001" }` (sin `Tren`, el propio tren). Aún no hay seguimiento de horarios, así que por ahora son siempre falsas. Una vez cumplidas, la petición sigue aunque dejen de cumplirse.
+* `Rutas`: mandos de ruta por orden de prioridad. Se pide cada uno hasta que el enclavamiento lo acepta, lo rechaza o pasan 5 s sin respuesta; si no se acepta ninguno, se vuelve a empezar a los 10 s. Si la ruta necesita mando especial, se anula (`BL`) y cuenta como rechazada.
+* Aceptada una ruta, no se pide otra para ese tren aunque pase a otro CV del disparador. Si el tren sale de todos los CVs del disparador, sus peticiones se cancelan.
+* Si dos trenes pueden pedir el mismo destino, tiene prioridad el que entró antes en el disparador: el otro no pide ese destino hasta que el primero tenga ruta.
+
+En cada zona en la que empieza alguna ruta del enrutador, este está activo al arrancar (barra inferior verde) y quien controla la zona puede desactivarlo y activarlo desde el menú de la zona. Con la zona desactivada, sus rutas no se piden. Las rutas que no pertenecen a ninguna zona (o si no hay zonas) se piden siempre. Las órdenes del enrutador no dependen de qué usuario controle la zona, y sus respuestas no se muestran en los puestos; las rutas aceptadas y los trenes sin ruta aparecen en el registro.
 
 ### Usuarios y roles
 

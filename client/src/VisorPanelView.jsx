@@ -68,6 +68,33 @@ const MANDOS_ESPECIALES = {
   "RC": "REARMAR CONMUTACIÓN DE CV Y CONTADORES DE EJES QUE HAY EN EL BLOQUEO"
 };
 
+// Mando under whose submenu m goes in the context menu: the alternativos of a
+// route type (I: A, A1, ...; ER: ERA, ERA1, ...; R: RA, ...; M: MA, ...) and
+// the aguja's AN and AI (under MAG) and ANE and AIE (under MAE). null for a
+// mando of its own.
+const mandoPadre = (m) => {
+  if (m === "AN" || m === "AI") return "MAG";
+  if (m === "ANE" || m === "AIE") return "MAE";
+  const alt = /^(ER|R|M)?A\d*$/.exec(m);
+  return alt ? (alt[1] ?? "I") : null;
+};
+
+// The element's mandos as context menu entries, in their order: { mando, hijos },
+// hijos being those that go in its submenu. One whose parent is not in the
+// list stays an entry of its own.
+const agruparMandos = (mandos = []) => {
+  const presentes = new Set(mandos);
+  const hijos = new Map();
+  for (const m of mandos) {
+    const padre = mandoPadre(m);
+    if (padre && presentes.has(padre)) hijos.set(padre, [...(hijos.get(padre) ?? []), m]);
+  }
+  return mandos
+    .filter((m) => !presentes.has(mandoPadre(m)))
+    .map((m) => ({ mando: m, hijos: hijos.get(m) ?? [] }));
+};
+const SUBMENU_MANDOS_WIDTH = 120;
+
 // Cuadraditos de estado: colores primarios y secundarios puros.
 const STATUS_COLORS = [
   "#00ff00", // verde
@@ -307,6 +334,17 @@ export default function VisorPanelView(
     const top = Math.max(MARGIN, Math.min(contextMenu.y, window.innerHeight - height - MARGIN));
     setMenuPos({ left, top });
   }, [contextMenu.visible, contextMenu.x, contextMenu.y, contextMenu.element]);
+  // Open submenu of the context menu: { padre, top, left | right } beside its
+  // entry; on a touch screen its mandos go inside the menu, below the entry.
+  const [submenuMandos, setSubmenuMandos] = useState(null);
+  useEffect(() => { setSubmenuMandos(null); }, [contextMenu.visible, contextMenu.element]);
+  const abrirSubmenuMandos = (e, padre) => {
+    const r = e.currentTarget.getBoundingClientRect();
+    const top = Math.max(4, r.top - 5);
+    setSubmenuMandos(r.right + SUBMENU_MANDOS_WIDTH > window.innerWidth
+      ? { padre, top, right: window.innerWidth - r.left }
+      : { padre, top, left: r.right });
+  };
 
   const MIN_ZOOM = 0.25;
   const MAX_ZOOM = 8;
@@ -704,23 +742,91 @@ export default function VisorPanelView(
                 borderTop: "1px solid #444",
               }}
             />
-            {contextMenu.element.Mandos?.map((mando) => (
-              <div
-                key={mando}
-                style={{
-                  padding: tactil ? "10px 14px" : "4px 10px",
-                  whiteSpace: "nowrap",
-                  cursor: "pointer",
-                  borderRadius: 3,
-                  color: MANDOS_ESPECIALES[mando] ? '#f00' : '#fff',
-                }}
-                onMouseEnter={(e) => { e.currentTarget.style.background = "rgba(255,255,255,0.12)"; }}
-                onMouseLeave={(e) => { e.currentTarget.style.background = "transparent"; }}
-                onClick={() => onMandoSelect(contextMenu.element, mando)}
-              >
-                {mando}
-              </div>
-            ))}
+            {agruparMandos(contextMenu.element.Mandos).map(({ mando, hijos }) => {
+              const estilo = (m) => ({
+                padding: tactil ? "10px 14px" : "4px 10px",
+                whiteSpace: "nowrap",
+                cursor: "pointer",
+                borderRadius: 3,
+                color: MANDOS_ESPECIALES[m] ? '#f00' : '#fff',
+              });
+              const resaltar = (e) => { e.currentTarget.style.background = "rgba(255,255,255,0.12)"; };
+              const quitarResalte = (e) => { e.currentTarget.style.background = "transparent"; };
+              const opcion = (m, extra = {}) => (
+                <div
+                  key={m}
+                  style={{ ...estilo(m), ...extra }}
+                  onMouseEnter={resaltar}
+                  onMouseLeave={quitarResalte}
+                  onClick={() => onMandoSelect(contextMenu.element, m)}
+                >
+                  {m}
+                </div>
+              );
+              if (hijos.length === 0) {
+                return (
+                  <div key={mando} onMouseEnter={() => setSubmenuMandos(null)}>
+                    {opcion(mando)}
+                  </div>
+                );
+              }
+              // The entry sets its own mando; its alternativos are in the
+              // submenu: beside it when hovered, or below it after a tap
+              // on the arrow on a touch screen.
+              const abierto = submenuMandos?.padre === mando;
+              return (
+                <div key={mando}>
+                  <div
+                    style={{
+                      ...estilo(mando),
+                      display: "flex",
+                      justifyContent: "space-between",
+                      alignItems: "center",
+                      gap: 12,
+                      background: abierto ? "rgba(255,255,255,0.12)" : "transparent",
+                    }}
+                    onMouseEnter={(e) => { if (!tactil) abrirSubmenuMandos(e, mando); }}
+                    onClick={() => onMandoSelect(contextMenu.element, mando)}
+                  >
+                    <span>{mando}</span>
+                    <span
+                      style={tactil ? { padding: "0 4px 0 16px", margin: "-10px -14px -10px 0", alignSelf: "stretch", display: "flex", alignItems: "center" } : undefined}
+                      onClick={(e) => {
+                        if (!tactil) return;
+                        e.stopPropagation();
+                        setSubmenuMandos(abierto ? null : { padre: mando });
+                      }}
+                    >
+                      {tactil && abierto ? "▾" : "▸"}
+                    </span>
+                  </div>
+                  {abierto && tactil && hijos.map((m) => opcion(m, { paddingLeft: 30 }))}
+                  {abierto && !tactil && (
+                    <div
+                      style={{
+                        position: "fixed",
+                        top: submenuMandos.top,
+                        left: submenuMandos.left,
+                        right: submenuMandos.right,
+                        maxHeight: `calc(100dvh - ${submenuMandos.top}px - 8px)`,
+                        overflowY: "auto",
+                        boxSizing: "border-box",
+                        background: "#222",
+                        color: "#fff",
+                        border: "1px solid #555",
+                        borderRadius: 6,
+                        zIndex: 101,
+                        padding: 4,
+                        minWidth: 80,
+                        maxWidth: SUBMENU_MANDOS_WIDTH,
+                      }}
+                    >
+                      {hijos.map((m) => opcion(m))}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
           </div>
         )}
         </div>

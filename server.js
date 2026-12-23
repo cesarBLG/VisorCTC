@@ -8,6 +8,7 @@ import numerador from "./numerador.js";
 import replaceUseWithGroups from "./convertSvg.js";
 import Zonas from "./zonas.js";
 import calcularRutas from "./rutas.js";
+import Enrutador from "./enrutador.js";
 import {
   ROLES, puedeOperar, verificar, Sesiones, leerCookie, leerUsuarios, guardarUsuario, borrarUsuario, ErrorUsuario,
   COOKIE, DURACION_SESION,
@@ -350,6 +351,42 @@ const rechazar = (client, motivo) => {
   sendTo(client, { topic: "log", payload: motivo });
 };
 
+const enviarOrden = (comando) => {
+  mqttClient.publish("fec/CTC", JSON.stringify({ "Tipo": "EnvíoÓrdenes", "Mensaje": comando }));
+};
+
+// ---- Enrutador ----
+// Routes set up automatically for the trains of the numerador (enrutador.js).
+let enrutador = null;
+if (config.Enrutador) {
+  if (!numeradorTrenes) {
+    console.warn("⚠️ The Enrutador needs the Numerador: disabled");
+  } else {
+    try {
+      const cfgEnrutador = JSON.parse(fs.readFileSync(config.Enrutador, "utf8"));
+      // Mandos of the known routes, as an operator writes them: "I BS E2 AR2".
+      const rutasConocidas = new Set(todasRutas.filter((r) => r.Mando).map((r) => {
+        const [dep, inicio] = r.Inicio.split(":");
+        const [depDestino, destino] = r.Destino.split(":");
+        return [r.Mando, dep, inicio, ...(depDestino !== dep ? [depDestino] : []), destino].join(" ");
+      }));
+      enrutador = new Enrutador(cfgEnrutador, {
+        numerador: numeradorTrenes,
+        enviar: enviarOrden,
+        referencias: (comando) => zonas.referencias(comando),
+        activo: (comando) => zonas.enrutadorActivo(comando),
+        rutasConocidas,
+        log: (texto) => broadcastClients({ topic: "log", payload: texto }),
+      });
+      zonas.configurarEnrutador(enrutador.comandos());
+      enrutador.iniciar();
+      console.log(`✅ Enrutador loaded from ${config.Enrutador}: ${enrutador.disparadores.length} disparadores`);
+    } catch (err) {
+      console.error(`❌ Could not load the Enrutador from ${config.Enrutador}:`, err.message);
+    }
+  }
+}
+
 const onMqttError = () => {
   for (const key of Object.keys(datosRemota)) {
     if (Array.isArray(datosRemota[key])) {
@@ -462,6 +499,9 @@ const handleMessage = (topic, message) => {
         }
       }
       toSend.payload = JSON.stringify(parsed);
+    } else if (parsed.Tipo === "RespuestaÓrdenes" && enrutador?.onRespuesta(parsed.Mensaje)) {
+      // Answer to an order of the enrutador: not for the clients.
+      return;
     } else if (parsed.Tipo === "RespuestaÓrdenes" && zonas.activo && parsed.Mensaje?.Comando) {
       // Answers (e.g. a pending mando especial) go only to the controller of the zona.
       toSend.topic = "remota";
@@ -525,14 +565,7 @@ wss.on("connection", (ws) => {
         rechazar(ws, `Orden rechazada: ${data.message} (zona ${zona.nombre} no controlada)`);
         return;
       }
-      const topic = `fec/CTC`;
-      let payload = {
-        "Tipo": "EnvíoÓrdenes",
-        "Mensaje": data.message
-      };
-      payload = JSON.stringify(payload);
-      //console.log(`➡️ Sending to MQTT: ${topic} ${payload}`);
-      mqttClient.publish(topic, payload);
+      enviarOrden(data.message);
     } else if (data.type === "numerar") {
       if (data.payload?.Id === undefined || data.payload?.Tren === undefined) {
         console.warn("⚠️ Invalid numerar message:", String(msg));
@@ -550,6 +583,8 @@ wss.on("connection", (ws) => {
       if (ok) {
         console.log(`Zona ${data.Id}: ${data.accion}${destinatario ? ` a ${destinatario}` : ""} (${ws.usuario.nombre})`);
         broadcastZonas();
+        // An activated zona may have trains waiting.
+        if (data.accion === "activar_enrutador") enrutador?.avanzar();
       } else {
         rechazar(ws, `No se puede ${data.accion} la zona ${data.Id}`);
         ws.send(JSON.stringify(zonas.mensajePara(ws)));

@@ -47,13 +47,15 @@ const descripcionControl = (zona) => {
   if (!zona.Ofrecida) return control;
   return `${control}, ofrecida a ${zona.Destinatario ?? "todos"}`;
 };
+const descripcionEnrutador = (zona) => (zona.Enrutamiento === "CTC" ? "Enrutador activo" : "Enrutamiento manual");
 
 // zonas: as sent by the server ({ Id, Nombre, Dependencias, Estado, Controlador,
 // Ofrecida, Destinatario, Tomar, Ceder, Ofrecer, Retirar, Anular, Destinatarios,
-// Numeracion, Enrutamiento }). Destinatarios: active users this user may offer
-// the zona to by name.
+// Numeracion, Enrutamiento, ActivarEnrutador, DesactivarEnrutador }).
+// Destinatarios: active users this user may offer the zona to by name.
 // depComunicacion: dependencia -> true while its data is valid (DEP_DAT = 1).
-// onAccion(id, accion, destinatario): accion is tomar, ceder, retirar or anular.
+// onAccion(id, accion, destinatario): accion is tomar, ceder, retirar, anular,
+// activar_enrutador or desactivar_enrutador.
 export default function IndicadoresZonas({ zonas, depComunicacion, onAccion }) {
   const [menu, setMenu] = useState(null); // { x, y, zona }
   // "Ofrecer a" / "Ceder a" submenu, placed beside its item: { top, left | right }.
@@ -134,7 +136,7 @@ export default function IndicadoresZonas({ zonas, depComunicacion, onAccion }) {
         return (
           <div
             key={zona.Id}
-            title={`Zona ${zona.Nombre}: ${zona.Dependencias.join(", ")}\n${descripcionControl(zona)}`}
+            title={`Zona ${zona.Nombre}: ${zona.Dependencias.join(", ")}\n${descripcionControl(zona)}\n${descripcionEnrutador(zona)}`}
             style={{ flex: "0 0 auto", minWidth: compacto ? 72 : 96, display: "flex", flexDirection: "column", cursor: "context-menu" }}
             onPointerDown={(e) => { punteroRef.current = e.pointerType; }}
             onClick={(e) => { if (punteroRef.current !== "mouse") openMenu(e, zona); }}
@@ -175,6 +177,8 @@ export default function IndicadoresZonas({ zonas, depComunicacion, onAccion }) {
           zonaMenu.Retirar && ["retirar", "Retirar zona"],
           zonaMenu.Anular && ["anular", "Anular oferta"],
           ofrecer && ["ceder", zonaMenu.Ofrecer ? "Ofrecer a todos" : "Ceder zona"],
+          zonaMenu.ActivarEnrutador && ["activar_enrutador", "Activar enrutador"],
+          zonaMenu.DesactivarEnrutador && ["desactivar_enrutador", "Desactivar enrutador"],
         ].filter(Boolean);
         const accion = (accion, destinatario = null) => {
           onAccion(zonaMenu.Id, accion, destinatario);
@@ -206,7 +210,7 @@ export default function IndicadoresZonas({ zonas, depComunicacion, onAccion }) {
           >
             <div style={{ padding: "4px 8px", fontWeight: "bold", fontSize: 14 }}>Zona {zonaMenu.Nombre}</div>
             <hr style={{ margin: "4px 0", border: "none", borderTop: "1px solid #444" }} />
-            <div style={{ ...menuItemStyle, cursor: "default", color: "#aaa", fontSize: 13, ...(tactil && { whiteSpace: "normal" }) }}>{descripcionControl(zonaMenu)}</div>
+            <div style={{ ...menuItemStyle, cursor: "default", color: "#aaa", fontSize: 13, ...(tactil && { whiteSpace: "normal" }) }}>{descripcionControl(zonaMenu)}<br />{descripcionEnrutador(zonaMenu)}</div>
             {items.map(([id, texto]) => (
               <div
                 key={id}

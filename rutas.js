@@ -15,7 +15,7 @@ const conexionId = (c, dep) => normalizeId(typeof c === "string" ? c : c.Id, dep
 
 // Mando that sets up a route, as the interlocking names it (ruta::get_id_tipo):
 // I / ER (ERTMS) / R / M, plus "A" for an alternative route and its number
-// when > 0: A, A1, A2 (itinerarios), ERA, ERA1, ERA2, RA, RA1, RA2, MA, MA1, MA2.
+// when > 0: A, A1, ... A4 (itinerarios), ERA, ERA1, ..., RA, RA1, ..., MA, MA1, ...
 function mandoRuta(ruta) {
   const alternativo = ruta.Alternativo ?? null;
   let mando;

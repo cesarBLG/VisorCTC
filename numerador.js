@@ -103,6 +103,11 @@ class numerador {
             }
         }
         this.broadcastClients = broadcastClients;
+        this.oyentes = [];
+    }
+    // fn() is called after every change of the trains (e.g. by the enrutador).
+    suscribir(fn) {
+        this.oyentes.push(fn);
     }
     getIdCV(idSeccion) {
         const sec = this.secciones[idSeccion];
@@ -133,6 +138,7 @@ class numerador {
             payload: JSON.stringify(list)
         };
         this.broadcastClients(toSend);
+        for (const fn of this.oyentes) fn();
     }
     sendAll() {
         this.send(Object.keys(this.secciones));
