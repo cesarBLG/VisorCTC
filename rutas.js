@@ -27,6 +27,14 @@ function mandoRuta(ruta) {
   return mando;
 }
 
+// Command of a route of calcularRutas, as an operator writes it:
+// "I BS E2 AR2" (the destination's dependencia only when it differs).
+export function comandoRuta(r) {
+  const [dep, inicio] = r.Inicio.split(":");
+  const [depDestino, destino] = r.Destino.split(":");
+  return [r.Mando, dep, inicio, ...(depDestino !== dep ? [depDestino] : []), destino].join(" ");
+}
+
 // Max sections per route: guards against loops in a malformed topology.
 const MAX_SECCIONES = 200;
 

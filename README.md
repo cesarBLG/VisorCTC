@@ -180,30 +180,41 @@ Las respuestas de órdenes (mando especial pendiente) solo llegan a los puestos 
 
 ### Enrutador
 
-El enrutador pide rutas automáticamente cuando un tren ocupa un CV *disparador*, según el número de tren que le da el numerador:
+El enrutador pide rutas automáticamente, señal a señal, para los trenes del numerador, según su horario, las reglas de cada estación y la topología de los ENCEs (especificación completa en [enrutador.md](enrutador.md)):
 
 ```json
 {
-  "Disparadores": [
-    {
-      "CVs": ["HM:CV120", "BS:CV100", "BS:CVE'2", "BS:CV06"],
+  "Estaciones": {
+    "HM": {
+      "Vías": { "1": "CV1", "2": "CV2" },
       "Reglas": [
-        { "Tren": "18\\d\\d[02468]", "Rutas": ["I BS E2 AR2"] },
-        { "Tren": "\\d*[02468]", "Sentido": "Par", "Rutas": ["I BS E2 GZ2", "I BS E2 AR2"] }
+        { "Tren": "M.*", "Vías": ["7"], "Parada": 120 },
+        { "Generada": true, "Tren": "[^*].*", "Sentido": "Impar", "Desde": "BS1", "Hacia": "CL", "Vías": ["1"] }
       ]
     }
-  ]
+  },
+  "Horario": "config/horario.json"
 }
 ```
 
-* `CVs`: un CV (`"DEP:CV"`) o una lista; todos disparan las mismas reglas.
-* `Reglas`: se toma la primera que coincide con el tren. `Tren` es una expresión regular que debe abarcar el número completo; `Sentido`, `Par` o `Impar`. Sin ninguno de los dos, la regla vale para cualquier tren.
-* `Condiciones` (opcional): lista de condiciones de horario que deben cumplirse antes de pedir la ruta: `{ "Tipo": "Llegada" | "Salida" | "Aproximación" | "HoraSalida", "Estación": "BS", "Tren": "18001" }` (sin `Tren`, el propio tren). Aún no hay seguimiento de horarios, así que por ahora son siempre falsas. Una vez cumplidas, la petición sigue aunque dejen de cumplirse.
-* `Rutas`: mandos de ruta por orden de prioridad. Se pide cada uno hasta que el enclavamiento lo acepta, lo rechaza o pasan 5 s sin respuesta; si no se acepta ninguno, se vuelve a empezar a los 10 s. Si la ruta necesita mando especial, se anula (`BL`) y cuenta como rechazada.
-* Aceptada una ruta, no se pide otra para ese tren aunque pase a otro CV del disparador. Si el tren sale de todos los CVs del disparador, sus peticiones se cancelan.
-* Si dos trenes pueden pedir el mismo destino, tiene prioridad el que entró antes en el disparador: el otro no pide ese destino hasta que el primero tenga ruta.
+* Horario (`Trenes`, en línea o en el fichero `Horario` con `{ "Trenes": {...} }`, que se recarga al cambiar): por tren, la lista ordenada de sus estaciones, `{ "Estación": "HM", "Llegada": "08:22", "Salida": "08:23", "Vías": ["2", "3"] }`. La procedencia y el destino son la estación anterior y la siguiente. Entre dos estaciones no vecinas va por el camino con menos estaciones. Si hay más de uno (por ejemplo de PS a ES, por Filella o por Santa Ana), hay que escribir las estaciones por las que pasa, sin `Salida`, y al cargar el horario se avisa de cada tramo con varios caminos. Una estación de paso sin `Vías` toma las de la regla de su estación (por ejemplo el paso directo de una regla generada) si esa regla lleva a la misma estación siguiente. Para si tiene `Salida`, y su señal de salida se abre en cuanto ha llegado y faltan 30 s para su hora de salida (la `Llegada` es informativa; en el horario no se usa `Parada`). Termina en la última.
+* `Estaciones.<dep>.Reglas`: para los trenes sin horario, la primera regla que coincide (`Tren`, expresión regular del número completo; `Sentido`; `Desde`) da sus vías (`Vías`), su parada (`Parada`) y su destino (`Hacia`). `Desde` y `Hacia` son una estación (`"CL"`) o una vía hacia una estación vecina, con el nombre de su bloqueo (`"CL2"`): `Desde: "CL2"` solo toma los trenes que llegan por esa vía y `Hacia: "CL1"` solo sale por ella (con la estación, primero por la vía normal y si no por la otra). Un tren sin horario ni regla no se enruta en esa estación. TDB2ence (`generar.py --enrutador`) escribe al final de cada estación las reglas de los pasos directos (`"Generada": true`, para todos los trenes numerados que llegan por el paso: con `Desde` en su vía preferente, no se aplican a los que llegan por la otra vía ni a los que aparecen o salen de la estación), conservando las escritas a mano.
+* `Condiciones` (en el horario o en una regla): condiciones para salir de la estación, p. ej. esperar un cruce: `{ "Tipo": "Llegada" | "Salida" | "Aproximación" | "HoraSalida", "Estación": "BS", "Tren": "T18001" }` (sin `Tren`, el propio tren).
+* `Estaciones.<dep>.Vías` (opcional): las vías de la estación y sus CVs. Por defecto, el CV tras cada señal de salida `S<n>/<vía>`.
+* `Estaciones.<dep>.Andenes`: las vías con andén y su longitud en metros, `{ "3": 239, "5": 237 }`. Un tren que para solo termina en una de ellas, y por las demás solo pasan trenes. Sin `Andenes`, todas las vías tienen andén. TDB2ence las escribe a partir de los andenes del TDB, sin los marcados con 'disable platform' ni los de menos de 30 m.
+* `Estaciones.<dep>.Señales.<señal>` (opcional): para adelantar o retrasar las peticiones de una señal. `Proximidad` es la lista de CVs (`DEP:CV` si son de otra estación) en los que el tren cuenta como presente en la señal: sustituye a la proximidad deducida, y el CV tras la señal sigue contando y debe seguir ocupado o reservado para el tren. `Retardo` es el número de segundos que espera el tren en la señal antes de pedir, para que el operador pueda establecer la ruta primero. Si la establece, el enrutador ya no la pide. Ejemplo: `"Señales": { "E1": { "Proximidad": ["BS:CV100", "CV120"] }, "S1/1": { "Retardo": 45 } }`.
+* Con esos datos, en cada señal se buscan los caminos de rutas hasta una de las vías del tren (si para) o hacia su siguiente estación (pasando por una de sus vías), y se piden las primeras rutas por prioridad de vía, vía normal antes que contravía, menos rutas alternativas y menos rutas. Las rutas van siempre de señal a señal: nunca se usan rutas de paso (las que rebasan otra señal, como `E1 → CL1` por la salida de la vía 1). La ruta de salida de la vía en la que para se pide cuando ha llegado y faltan 30 s para su hora de salida (`Salida` del horario), o cuando ha cumplido su `Parada` (reglas de estación). Las rutas se piden desde la más cercana al tren, y no se anula ninguna: el enrutador sigue la cadena ya establecida.
+* Al elegir vía para parar, se salta la que esté ocupada por un tren desconocido (`*N`), por un tren en sentido contrario (nunca se estaciona frente a otro tren) o por un tren que sale de la estación después que el que llega, o que no tiene hora de salida conocida o termina allí. Un tren que solo pasa por ella, o que sale antes, no la bloquea. Si todas están tomadas, se espera a que cambie la ocupación.
+* Se pide cada ruta hasta que el enclavamiento la acepta, la rechaza o pasan 5 s sin respuesta; si no se acepta ninguna, se vuelve a empezar a los 10 s. Si la ruta necesita mando especial, se anula (`BL`) y cuenta como rechazada. Aceptada una ruta, no se pide otra para ese tren en esa señal.
+* Si dos trenes pueden pedir el mismo destino, tiene prioridad el que llegó antes a su señal: el otro no pide ese destino hasta que el primero tenga ruta. Un tren que espera su hora de salida no lo retiene.
 
 En cada zona en la que empieza alguna ruta del enrutador, este está activo al arrancar (barra inferior verde) y quien controla la zona puede desactivarlo y activarlo desde el menú de la zona. Con la zona desactivada, sus rutas no se piden. Las rutas que no pertenecen a ninguna zona (o si no hay zonas) se piden siempre. Las órdenes del enrutador no dependen de qué usuario controle la zona, y sus respuestas no se muestran en los puestos; las rutas aceptadas y los trenes sin ruta aparecen en el registro.
+
+El número de un tren del que se ocupa el enrutador se muestra en naranja en vez de rojo. Esto ocurre en dos casos, siempre que el enrutador esté activo en la zona de alguna de las rutas:
+* En plena vía hacia una estación, tras salir de la anterior, si su registro allí da rutas desde la señal de entrada a la que se dirige, aunque aún no esté en su proximidad.
+* En una señal de una estación, por ejemplo la salida de su vía, si su registro da rutas desde ella, aunque no haya llegado su hora de salida.
+
+Un tren sin registro, o que termina en esa estación, sigue en rojo.
 
 ### Usuarios y roles
 

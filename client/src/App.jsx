@@ -58,6 +58,8 @@ function App({ banda, bandas, onBanda }) {
   const elementsRef = useRef({});
   const stateRef = useRef({});
   const numeradorRef = useRef({});
+  // Trains the enrutador takes care of: their number in orange.
+  const atendidosRef = useRef(new Set());
   const blinkRef = useRef(false);
   const [log, setLog] = useState([]);
   const [mePendiente, setMePendiente] = useState("");
@@ -120,8 +122,9 @@ function App({ banda, bandas, onBanda }) {
     const state = stateRef.current;
     const numerador = numeradorRef.current;
     const isBlinking = blinkRef.current;
+    const atendidos = atendidosRef.current;
     for (const comps of Object.values(elementsRef.current)) {
-      for (const el of comps) renderElement(el, state, numerador, isBlinking);
+      for (const el of comps) renderElement(el, state, numerador, isBlinking, atendidos);
     }
     const resaltada = rutaResaltadaRef.current;
     if (resaltada) pintarRuta(elementsRef.current, resaltada.ruta, resaltada.color);
@@ -255,6 +258,9 @@ function App({ banda, bandas, onBanda }) {
             j.forEach(cv => {
               updated[cv.Id] = cv.Trenes;
             });
+            scheduleRender();
+          } else if (data.topic === "enrutador") {
+            atendidosRef.current = new Set((data.payload ?? []).map(String));
             scheduleRender();
           }
         }
@@ -444,7 +450,7 @@ function App({ banda, bandas, onBanda }) {
     setNumeraTren("");
   };
 
-  const renderElement = (el, state, numerador, isBlinking) => {
+  const renderElement = (el, state, numerador, isBlinking, atendidos) => {
     switch (el.Tipo) {
       case "Señal":
         return renderSeñal(el, state, isBlinking);
@@ -459,7 +465,7 @@ function App({ banda, bandas, onBanda }) {
       case "Estación":
         return renderEstacion(el, state, isBlinking);
       case "CV":
-        return renderCvLineal(el, state, numerador, isBlinking);
+        return renderCvLineal(el, state, numerador, isBlinking, atendidos);
       case "Aguja":
         return renderAguja(el, state, isBlinking);
       case "Cruzamientos":

@@ -9,6 +9,8 @@ import replaceUseWithGroups from "./convertSvg.js";
 import Zonas from "./zonas.js";
 import calcularRutas from "./rutas.js";
 import Enrutador from "./enrutador.js";
+import Planificador from "./planificador.js";
+import Horario from "./horario.js";
 import {
   ROLES, puedeOperar, verificar, Sesiones, leerCookie, leerUsuarios, guardarUsuario, borrarUsuario, ErrorUsuario,
   COOKIE, DURACION_SESION,
@@ -364,23 +366,49 @@ if (config.Enrutador) {
   } else {
     try {
       const cfgEnrutador = JSON.parse(fs.readFileSync(config.Enrutador, "utf8"));
-      // Mandos of the known routes, as an operator writes them: "I BS E2 AR2".
-      const rutasConocidas = new Set(todasRutas.filter((r) => r.Mando).map((r) => {
-        const [dep, inicio] = r.Inicio.split(":");
-        const [depDestino, destino] = r.Destino.split(":");
-        return [r.Mando, dep, inicio, ...(depDestino !== dep ? [depDestino] : []), destino].join(" ");
-      }));
+      // The timetable: inline (Trenes) or in its own file (Horario), reloaded when it changes.
+      const leerHorario = () => {
+        const json = JSON.parse(fs.readFileSync(cfgEnrutador.Horario, "utf8"));
+        return json?.Trenes ?? {};
+      };
+      let trenes = cfgEnrutador.Trenes;
+      if (cfgEnrutador.Horario) {
+        try {
+          trenes = leerHorario();
+        } catch (err) {
+          console.error(`❌ Could not load the Horario from ${cfgEnrutador.Horario}:`, err.message);
+        }
+      }
+      const planificador = new Planificador(numeradorTrenes, todasRutas, cfgEnrutador.Estaciones);
+      const horario = new Horario({ Estaciones: cfgEnrutador.Estaciones, Trenes: trenes }, { numerador: numeradorTrenes, planificador });
       enrutador = new Enrutador(cfgEnrutador, {
         numerador: numeradorTrenes,
         enviar: enviarOrden,
-        referencias: (comando) => zonas.referencias(comando),
         activo: (comando) => zonas.enrutadorActivo(comando),
-        rutasConocidas,
         log: (texto) => broadcastClients({ topic: "log", payload: texto }),
+        // Trains it takes care of: their number in orange.
+        atendidos: (trenes) => broadcastClients({ topic: "enrutador", payload: trenes }),
+        planificador,
+        horario,
       });
       zonas.configurarEnrutador(enrutador.comandos());
       enrutador.iniciar();
-      console.log(`✅ Enrutador loaded from ${config.Enrutador}: ${enrutador.disparadores.length} disparadores`);
+      console.log(`✅ Enrutador loaded from ${config.Enrutador}: ${horario.trenes.size} trenes, stations ${[...enrutador.estaciones].join(" ") || "none"}`);
+      if (cfgEnrutador.Horario) {
+        fs.watchFile(cfgEnrutador.Horario, { interval: 2000 }, () => {
+          try {
+            const trenesNuevos = leerHorario();
+            const antes = new Set(enrutador.comandos());
+            enrutador.cargarHorario(trenesNuevos);
+            // Zonas with new routes may run the enrutador.
+            zonas.configurarEnrutador(enrutador.comandos().filter((c) => !antes.has(c)));
+            broadcastZonas();
+            console.log(`✅ Horario reloaded from ${cfgEnrutador.Horario}: ${horario.trenes.size} trenes`);
+          } catch (err) {
+            console.error(`❌ Could not reload the Horario from ${cfgEnrutador.Horario} (the previous one is kept):`, err.message);
+          }
+        });
+      }
     } catch (err) {
       console.error(`❌ Could not load the Enrutador from ${config.Enrutador}:`, err.message);
     }
@@ -426,7 +454,9 @@ const handleMessage = (topic, message) => {
       console.warn("⚠️ Invalid numerador message:", message);
       return;
     }
-    numeradorTrenes?.asignarTrenManual(data.Id, data.Tren);
+    // "T<number>" (as the simulator names its trains) is train <number>.
+    const tren = /^[Tt](\d+)$/.exec(String(data.Tren))?.[1] ?? data.Tren;
+    numeradorTrenes?.asignarTrenManual(data.Id, tren);
     return;
   }
 
@@ -585,6 +615,7 @@ wss.on("connection", (ws) => {
         broadcastZonas();
         // An activated zona may have trains waiting.
         if (data.accion === "activar_enrutador") enrutador?.avanzar();
+        if (data.accion === "activar_enrutador" || data.accion === "desactivar_enrutador") enrutador?.marcar();
       } else {
         rechazar(ws, `No se puede ${data.accion} la zona ${data.Id}`);
         ws.send(JSON.stringify(zonas.mensajePara(ws)));
@@ -598,5 +629,6 @@ wss.on("connection", (ws) => {
     }
   });
   numeradorTrenes?.sendAll();
+  if (enrutador) ws.send(JSON.stringify({ topic: "enrutador", payload: enrutador.atendidos }));
   mqttClient.publish("fec/CTC", JSON.stringify({ "Tipo": "PeticiónEstadoCompleto" }));
 });

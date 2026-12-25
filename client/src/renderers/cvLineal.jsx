@@ -1,5 +1,7 @@
 import { q, qs, qa } from './q';
-export const renderCvLineal = (el, state, numerador, isBlinking) => {
+// atendidos: trains the enrutador takes care of (Set of numbers): their
+// number in orange instead of red.
+export const renderCvLineal = (el, state, numerador, isBlinking, atendidos) => {
   const est = state[`${el.Estación}:${el.Id},4`] ?? {};
   let color = '#f00';
 
@@ -94,8 +96,9 @@ export const renderCvLineal = (el, state, numerador, isBlinking) => {
   }
   const text = el.numText;
   const rect = el.numRect;
-  text.setAttribute("fill", color);
   const trenes = numerador[`${el.Estación}:${el.Id}`];
+  const atendido = color === '#f00' && trenes?.length > 0 && atendidos?.has(String(trenes[0].Id));
+  text.setAttribute("fill", atendido ? '#f80' : color);
   if (trenes && trenes.length > 0) {
     text.textContent = trenes[0].Id;
     if (trenes.length > 1) text.textContent = text.textContent + "+" + trenes[1].Id;
