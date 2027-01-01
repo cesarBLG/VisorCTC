@@ -353,6 +353,33 @@ const rechazar = (client, motivo) => {
   sendTo(client, { topic: "log", payload: motivo });
 };
 
+// ---- Registro ----
+// Dependencias a log message of the interlockings is about. They are
+// "<origin>: <text>", where origin is:
+// - an element ("DEP:ID") or a dependencia ("DEP"),
+// - a route or a command ("I DEP E1 S1/2"), or
+// - the client that sent a command, which is then the text ("CTC: I DEP E1 S1/2").
+// Empty if it is about none (e.g. "mqtt: disconnected").
+const dependenciasLog = (texto) => {
+  const conocida = (dep) => dependenciasConocidas.has(dep) || [...bandas.values()].some((b) => b.dependencias?.has(dep));
+  const deComando = (comando) => zonas.referencias(comando).map((ref) => ref.dep).filter(conocida);
+  const sep = texto.indexOf(": ");
+  const origen = sep < 0 ? texto : texto.slice(0, sep);
+  if (/\s/.test(origen)) return deComando(origen);
+  if (origen.includes(":")) return [origen.split(":")[0]].filter(conocida);
+  // The command first: the client may be named as a dependencia.
+  const deps = sep < 0 ? [] : deComando(texto.slice(sep + 2));
+  return deps.length ? deps : [origen].filter(conocida);
+};
+// Sends a log message to the clients whose banda has any of the dependencias.
+// A banda with every dependencia gets all the messages.
+const enviarLog = (texto, dependencias) => {
+  wss.clients.forEach((client) => {
+    const propias = client.banda.dependencias;
+    if (!propias || dependencias.some((dep) => propias.has(dep))) sendTo(client, { topic: "log", payload: texto });
+  });
+};
+
 const enviarOrden = (comando) => {
   mqttClient.publish("fec/CTC", JSON.stringify({ "Tipo": "EnvíoÓrdenes", "Mensaje": comando }));
 };
@@ -385,7 +412,7 @@ if (config.Enrutador) {
         numerador: numeradorTrenes,
         enviar: enviarOrden,
         activo: (comando) => zonas.enrutadorActivo(comando),
-        log: (texto) => broadcastClients({ topic: "log", payload: texto }),
+        log: (texto, señal) => enviarLog(texto, [señal.split(":")[0]]),
         // Trains it takes care of: their number in orange.
         atendidos: (trenes) => broadcastClients({ topic: "enrutador", payload: trenes }),
         planificador,
@@ -457,6 +484,11 @@ const handleMessage = (topic, message) => {
     // "T<number>" (as the simulator names its trains) is train <number>.
     const tren = /^[Tt](\d+)$/.exec(String(data.Tren))?.[1] ?? data.Tren;
     numeradorTrenes?.asignarTrenManual(data.Id, tren);
+    return;
+  }
+
+  if (topic === "log") {
+    enviarLog(message, dependenciasLog(message));
     return;
   }
 

@@ -69,8 +69,9 @@ export default class Enrutador {
   // numerador: the train numerador. planificador, horario: the planner and
   // the stop records. enviar(comando): sends an order to the interlockings.
   // activo(comando): whether the enrutador is active in the zona of the
-  // command. log(texto): message for the clients. atendidos(trenes): the
-  // trains it takes care of, when they change.
+  // command. log(texto, señal): message for the clients, about a train at
+  // that signal. atendidos(trenes): the trains it takes care of, when they
+  // change.
   constructor(cfg, { numerador, planificador, horario, enviar, activo = () => true, log = () => {}, atendidos = () => {} }) {
     this.numerador = numerador;
     this.planificador = planificador;
@@ -283,7 +284,7 @@ export default class Enrutador {
     const rutas = this.planificador.planificar(est.señal, reg);
     if (rutas.length === 0) {
       // Retried (the record may change), warning once unless it ends there.
-      if (!est.sinRutas && !(reg.termina && s.posterior)) this.log(`Enrutador: ninguna ruta en ${est.señal} para el tren ${est.tren} según ${reg.nombre}`);
+      if (!est.sinRutas && !(reg.termina && s.posterior)) this.log(`Enrutador: ninguna ruta en ${est.señal} para el tren ${est.tren} según ${reg.nombre}`, est.señal);
       est.sinRutas = true;
       return null;
     }
@@ -379,7 +380,7 @@ export default class Enrutador {
     est.fase = "reintento";
     if (!est.avisado) {
       est.avisado = true;
-      this.log(`Enrutador: ninguna ruta aceptada para el tren ${est.tren} en ${est.señal}; reintentando cada ${REINTENTO_MS / 1000} s`);
+      this.log(`Enrutador: ninguna ruta aceptada para el tren ${est.tren} en ${est.señal}; reintentando cada ${REINTENTO_MS / 1000} s`, est.señal);
     }
     est.timer = setTimeout(() => {
       est.timer = null;
@@ -422,7 +423,7 @@ export default class Enrutador {
     est.timer = null;
     est.fase = "concedida";
     console.log(`🚦 Enrutador: ${est.comando} aceptada (tren ${est.tren})`);
-    this.log(`Enrutador: ${est.comando} (tren ${est.tren})`);
+    this.log(`Enrutador: ${est.comando} (tren ${est.tren})`, est.señal);
     // Its destinations are free for the next trains.
     this.avanzar();
   }

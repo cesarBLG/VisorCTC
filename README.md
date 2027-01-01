@@ -139,6 +139,8 @@ La API de cada banda (SVG, listas de CVs, contadores de ejes y rutas) está en `
 
 Cada banda muestra solo los CVs y contadores de ejes de sus `Dependencias`: un contador de ejes aparece si lo usa algún CV de esas dependencias. Una banda sin `Dependencias` (o la banda `principal`) muestra los de todas. Si una dependencia de la lista no aparece en ningún fichero de `ENCEs`, se avisa al arrancar. Todas las bandas comparten la conexión MQTT, el estado de las remotas y el numerador de trenes.
 
+El registro de cada puesto muestra solo los mensajes de los enclavamientos y del enrutador relativos a elementos de las `Dependencias` de su banda. Los que no se refieren a ninguna dependencia (por ejemplo `mqtt: disconnected`) solo llegan a las bandas sin `Dependencias`.
+
 ### Zonas de control
 
 Las órdenes y la numeración manual solo se aceptan del usuario que controla la zona del elemento, desde un puesto (cliente) cuya banda contiene la zona:
